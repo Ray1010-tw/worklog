@@ -1,0 +1,1130 @@
+<title>部門工作回報系統</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap">
+
+<style>
+/* ============================================================
+   版面：左側不設側欄，資訊由上而下——摘要數字 → 篩選 → 明細表。
+   進度與交期用語意色獨立編碼，主色（儀錶藍）只用在互動元素，
+   兩者不搶，一眼就能分辨「這是能點的」和「這是要注意的」。
+   ============================================================ */
+:root {
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --ink: #121a22;
+  --ink-2: #4a5664;
+  --ink-3: #838f9d;
+  --line: #dde3ea;
+  --track: #e4e9ef;
+
+  --accent: #11657f;
+  --accent-2: #0d5266;
+  --accent-soft: #e2f0f5;
+
+  --ok: #1a7f4b;
+  --ok-soft: #e4f3ea;
+  --warn: #b4690e;
+  --warn-soft: #fbefdd;
+  --danger: #c0392b;
+  --danger-soft: #fbeae8;
+
+  --radius: 12px;
+  --shadow: 0 1px 2px rgba(18,26,34,.05), 0 10px 26px -18px rgba(18,26,34,.4);
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141a; --surface: #171e26; --surface-2: #1f2832;
+    --ink: #e8edf3; --ink-2: #a8b6c4; --ink-3: #74828f;
+    --line: #2a3542; --track: #263241;
+    --accent: #47b3d1; --accent-2: #6ac7e3; --accent-soft: #15323d;
+    --ok: #4cb37c; --ok-soft: #162c21;
+    --warn: #d79a3c; --warn-soft: #2f2615;
+    --danger: #e4705f; --danger-soft: #331c1a;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 26px -18px rgba(0,0,0,.9);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141a; --surface: #171e26; --surface-2: #1f2832;
+  --ink: #e8edf3; --ink-2: #a8b6c4; --ink-3: #74828f;
+  --line: #2a3542; --track: #263241;
+  --accent: #47b3d1; --accent-2: #6ac7e3; --accent-soft: #15323d;
+  --ok: #4cb37c; --ok-soft: #162c21;
+  --warn: #d79a3c; --warn-soft: #2f2615;
+  --danger: #e4705f; --danger-soft: #331c1a;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 26px -18px rgba(0,0,0,.9);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: var(--sans); font-size: 15px; line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface);
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink-3); font-size: 13px; }
+
+/* ---------- 頂列 ---------- */
+.topbar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20;
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.bar-in {
+  max-width: 1240px; margin: 0 auto; min-height: 58px;
+  padding-block: 8px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+}
+.logo { display: flex; align-items: center; gap: 9px; font-weight: 900; font-size: 16px; white-space: nowrap; }
+.logo .mk { width: 28px; height: 28px; border-radius: 7px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 14px; }
+.nav { display: flex; gap: 2px; flex: 1; overflow-x: auto; }
+.nav button { background: none; border: 0; border-radius: 8px; color: var(--ink-2); padding: 7px 13px; cursor: pointer; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.nav button:hover { background: var(--surface-2); color: var(--ink); }
+.nav button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.who { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--ink-2); margin-left: auto; }
+.who .av { width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
+
+.strip { background: var(--warn-soft); border-bottom: 1px solid var(--line); color: var(--warn); font-size: 12.5px; font-weight: 500; }
+.strip > div {
+  max-width: 1240px; margin: 0 auto; padding-block: 7px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+
+main {
+  max-width: 1240px; margin: 0 auto; padding-block: 22px 70px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+
+/* ---------- 通用 ---------- */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.pad { padding: 18px; }
+.eyebrow { font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+.h-sec { font-size: 17px; font-weight: 900; margin: 3px 0 14px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+
+.btn { border: 1px solid transparent; border-radius: 9px; padding: 9px 16px; font-weight: 700; font-size: 14px; cursor: pointer; transition: .15s; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-main { background: var(--accent); color: #fff; }
+.btn-main:not(:disabled):hover { background: var(--accent-2); }
+.btn-quiet { background: var(--surface); border-color: var(--line); color: var(--ink-2); }
+.btn-quiet:not(:disabled):hover { border-color: var(--ink-3); color: var(--ink); }
+.btn-danger { background: var(--surface); border-color: var(--line); color: var(--danger); }
+.btn-danger:hover { background: var(--danger-soft); }
+.btn-sm { padding: 5px 11px; font-size: 13px; border-radius: 7px; }
+.wide { width: 100%; }
+
+.field { display: block; margin-bottom: 13px; min-width: 0; }
+.field > span { display: block; font-size: 12.5px; font-weight: 700; color: var(--ink-2); margin-bottom: 5px; }
+.input, .select, .textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); outline: none; transition: .15s; }
+.input:focus, .select:focus, .textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.textarea { min-height: 62px; resize: vertical; font-family: var(--sans); line-height: 1.5; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.row > * { flex: 1; min-width: 0; }
+.row > .shrink { flex: 0 0 auto; }
+
+.chips { display: flex; gap: 7px; flex-wrap: wrap; }
+.chips button { padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-size: 13px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
+.chips button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.pill-active { background: var(--accent-soft); color: var(--accent); }
+.pill-done { background: var(--ok-soft); color: var(--ok); }
+.pill-paused { background: var(--surface-2); color: var(--ink-3); }
+
+.alert { padding: 10px 13px; border-radius: 9px; font-size: 14px; margin-bottom: 13px; }
+.alert-ok { background: var(--ok-soft); color: var(--ok); }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; overflow-x: auto; }
+.tabs button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 9px 14px; cursor: pointer; font-weight: 700; font-size: 14px; color: var(--ink-3); white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+
+.empty { text-align: center; padding: 42px 20px; color: var(--ink-3); }
+.empty .big { font-size: 32px; display: block; margin-bottom: 8px; }
+
+/* ---------- 進度條 ---------- */
+.bar { height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.bar > i { display: block; height: 100%; border-radius: 99px; background: var(--ok); transition: width .3s; }
+.bar.warn > i { background: var(--warn); }
+.bar.over > i { background: var(--danger); }
+.bar.none > i { background: var(--ink-3); }
+.bar-lg { height: 12px; }
+.pct { font-family: var(--mono); font-weight: 600; font-variant-numeric: tabular-nums; }
+.pct.normal { color: var(--ok); }
+.pct.warn { color: var(--warn); }
+.pct.over { color: var(--danger); }
+.pct.none { color: var(--ink-3); }
+
+/* ---------- KPI ---------- */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 11px; margin-bottom: 18px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 15px; }
+.kpi .label { font-size: 12px; color: var(--ink-3); font-weight: 700; }
+.kpi .value { font-family: var(--mono); font-size: 24px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.kpi .value small { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 3px; }
+.kpi.hi { border-color: var(--accent); background: var(--accent-soft); }
+.kpi.hi .value { color: var(--accent); }
+
+/* ---------- 表格 ---------- */
+.table-scroll { overflow-x: auto; }
+table.grid { border-collapse: collapse; width: 100%; font-size: 14px; }
+table.grid th, table.grid td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+table.grid th { font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; background: var(--surface-2); white-space: nowrap; }
+table.grid td.num, table.grid th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+table.grid tbody tr:last-child td { border-bottom: 0; }
+table.grid tbody tr.clickable { cursor: pointer; }
+table.grid tbody tr.clickable:hover { background: var(--surface-2); }
+.code-cell { font-family: var(--mono); font-weight: 600; font-size: 13px; color: var(--accent); white-space: nowrap; }
+.wrap-cell { min-width: 220px; }
+
+/* ---------- 回報列 ---------- */
+.log-row { display: grid; grid-template-columns: 1.4fr 92px 2fr auto; gap: 10px; align-items: start; padding: 11px 0; border-bottom: 1px dashed var(--line); }
+.log-row:last-of-type { border-bottom: 0; }
+.log-row .x { border: 1px solid var(--line); background: var(--surface); color: var(--ink-3); width: 34px; height: 38px; border-radius: 8px; cursor: pointer; }
+.log-row .x:hover { color: var(--danger); border-color: var(--danger); }
+
+.mine-day { padding: 9px 0 5px; font-weight: 900; font-size: 13px; color: var(--ink-2); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+.mine-item { display: flex; gap: 11px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.mine-item .g { flex: 1; min-width: 0; }
+.mine-item .c { font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+.mine-item .h { font-family: var(--mono); font-weight: 600; white-space: nowrap; }
+
+/* ---------- 明細 ---------- */
+.detail-head { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.detail-head h2 { font-size: 21px; font-weight: 900; }
+.meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 20px; margin-top: 12px; }
+.meta-grid div span { display: block; font-size: 11.5px; color: var(--ink-3); font-weight: 700; }
+.meta-grid div strong { font-weight: 700; font-size: 14px; }
+.back-btn { background: none; border: 0; color: var(--accent); cursor: pointer; font-weight: 700; font-size: 14px; padding: 0; margin-bottom: 12px; }
+.split { display: grid; grid-template-columns: 300px 1fr; gap: 18px; align-items: start; }
+.person { padding: 10px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.person:hover { background: var(--surface-2); }
+
+.toast { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%) translateY(12px); background: var(--ink); color: var(--bg); padding: 11px 20px; border-radius: 999px; font-weight: 700; font-size: 14px; box-shadow: var(--shadow); opacity: 0; pointer-events: none; transition: .25s; z-index: 80; }
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .who .uname { display: none; }
+  .nav { order: 3; flex: 0 0 100%; width: 100%; }
+  .nav::-webkit-scrollbar { display: none; }
+  .kpis { grid-template-columns: 1fr 1fr; gap: 9px; }
+  .kpi .value { font-size: 20px; }
+  .pad { padding: 14px; }
+  /* 案號、工作內容各佔一整列，時數與刪除鈕併在最後一列 */
+  .log-row { grid-template-columns: 1fr auto; gap: 8px; }
+  .log-row > :nth-child(1) { order: 1; grid-column: 1 / -1; }
+  .log-row > :nth-child(3) { order: 2; grid-column: 1 / -1; }
+  .log-row > :nth-child(2) { order: 3; }
+  .log-row > :nth-child(4) { order: 4; }
+  .input, .select, .textarea { font-size: 16px; }
+}
+
+/* ============================================================
+   手機優先版型（主要操作裝置是手機）
+   手機上不出現橫向捲動的表格：一律改成卡片；分頁移到螢幕底部。
+   ============================================================ */
+.only-sm { display: none; }
+.kpi-strip { display: none; }
+@media (min-width: 761px) { .tabbar { display: none; } }
+
+@media (max-width: 760px) {
+  .only-sm { display: block; }
+  .hide-sm { display: none !important; }
+
+  .bar-in { min-height: 50px; }
+  .nav { display: none; }
+
+  .tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+    display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+    background: var(--surface); border-top: 1px solid var(--line);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    box-shadow: 0 -4px 18px -12px rgba(18,26,34,.5);
+  }
+  .tabbar button {
+    background: none; border: 0; cursor: pointer; padding: 8px 4px 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    color: var(--ink-3); font-size: 11.5px; font-weight: 700; min-height: 56px;
+  }
+  .tabbar button .ic { font-size: 19px; line-height: 1.1; }
+  .tabbar button[aria-selected="true"] { color: var(--accent); }
+
+  main { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+
+  .cards { display: flex; flex-direction: column; gap: 10px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+  .card.tap { cursor: pointer; }
+  .card.tap:active { background: var(--surface-2); }
+  .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .card-title { font-weight: 700; font-size: 15px; line-height: 1.35; margin-top: 1px; }
+  .card-sub { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; }
+  .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 13px; flex-wrap: wrap; }
+  .card-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .card-actions .btn { flex: 1; }
+
+  .filter-toggle {
+    display: flex; align-items: center; justify-content: space-between; width: 100%;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
+    padding: 11px 13px; font-weight: 700; font-size: 14px; cursor: pointer; color: var(--ink-2);
+  }
+  .filter-toggle .n { background: var(--accent); color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 7px; margin-left: 6px; }
+
+  .btn { padding: 12px 16px; min-height: 44px; }
+  .btn-sm { padding: 8px 12px; min-height: 36px; }
+  .input, .select, .textarea { padding: 11px 12px; font-size: 16px; }
+  .chips button { padding: 9px 15px; }
+
+  .quick { display: flex; gap: 6px; margin-top: 6px; }
+  .quick button { flex: 1; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 8px; padding: 8px 0; font-weight: 700; font-size: 13px; cursor: pointer; }
+  .quick button:active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+
+  .page-head { margin-bottom: 12px; }
+  .h-sec { font-size: 16px; }
+  .meta-grid { grid-template-columns: 1fr 1fr; }
+
+  /* 五張 KPI 卡在 390px 會疊成三排，把清單推到畫面外，改成一條摘要 */
+  .kpis { display: none; }
+  .kpi-strip {
+    display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 10px 4px; margin-bottom: 12px; box-shadow: var(--shadow);
+  }
+  .kpi-strip > div { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; border-right: 1px solid var(--line); padding: 0 4px; }
+  .kpi-strip > div:last-child { border-right: 0; }
+  .kpi-strip b { display: block; font-family: var(--mono); font-size: 18px; font-weight: 600; line-height: 1.3; }
+  .kpi-strip b.alert { color: var(--danger); }
+  .kpi-strip span { font-size: 11px; color: var(--ink-3); }
+}
+</style>
+
+<header class="topbar">
+  <div class="bar-in">
+    <div class="logo"><span class="mk">⏱</span><span>工作回報</span></div>
+    <nav class="nav" role="tablist">
+      <button role="tab" aria-selected="true" data-view="log">回報工時</button>
+      <button role="tab" aria-selected="false" data-view="projects">專案列表</button>
+      <button role="tab" aria-selected="false" data-view="admin">管理後台</button>
+    </nav>
+    <div class="who"><span class="av">叡</span><span class="uname">謝昌叡（管理員）</span></div>
+  </div>
+</header>
+
+<div class="strip"><div>介面原型・資料為示範用，可以直接回報工時、建立專案，專案進度會即時跟著變動</div></div>
+
+<main>
+  <!-- ============ 回報工時 ============ -->
+  <section id="v-log">
+    <div class="panel pad" style="margin-bottom:18px">
+      <div class="eyebrow">下班前花一分鐘</div>
+      <h3 class="h-sec">回報工時</h3>
+      <div id="logAlert"></div>
+
+      <label class="field" style="max-width:220px">
+        <span>工作日期</span>
+        <input class="input" type="date" id="logDate" value="2026-11-18">
+      </label>
+
+      <div id="logRows"></div>
+
+      <div class="row" style="margin-top:14px">
+        <button type="button" class="btn btn-quiet shrink" id="addRow">＋ 再加一筆</button>
+        <div style="flex:1"></div>
+        <button type="button" class="btn btn-main shrink" id="submitLog">送出回報</button>
+      </div>
+    </div>
+
+    <div class="panel pad">
+      <div class="page-head" style="margin-bottom:12px">
+        <div>
+          <div class="eyebrow">查詢與修改</div>
+          <h3 class="h-sec" style="margin-bottom:0">我的紀錄 <span class="muted" id="mineSum" style="font-weight:400"></span></h3>
+        </div>
+        <div class="chips" id="rangeChips">
+          <button aria-pressed="true" data-range="week">本週</button>
+          <button aria-pressed="false" data-range="month">本月</button>
+          <button aria-pressed="false" data-range="all">全部</button>
+        </div>
+      </div>
+      <div id="mineList"></div>
+    </div>
+  </section>
+
+  <!-- ============ 專案列表 ============ -->
+  <section id="v-projects" hidden>
+    <div id="projList">
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Projects</div>
+          <h2 class="h-sec" style="font-size:20px;margin-bottom:0">專案列表</h2>
+        </div>
+        <button class="btn btn-quiet btn-sm hide-sm" data-toast="已匯出 專案進度_2026-11-18.csv">匯出 CSV</button>
+      </div>
+
+      <div class="kpi-strip" id="projStrip"></div>
+      <div class="kpis" id="projKpis"></div>
+
+      <div class="panel pad" style="margin-bottom:14px">
+        <label class="field" style="margin-bottom:0">
+          <span>搜尋</span>
+          <input class="input" id="fQ" placeholder="案號、名稱、客戶、機台型號">
+        </label>
+
+        <div class="only-sm" style="margin-top:10px">
+          <button class="filter-toggle" id="filterToggle">
+            <span>篩選與排序<span class="n" id="filterCount" hidden></span></span>
+            <span id="filterArrow">▼</span>
+          </button>
+        </div>
+
+        <div id="filterFields" class="row" style="margin-top:12px">
+          <label class="field" style="flex:1;margin-bottom:0;min-width:120px">
+            <span>狀態</span>
+            <select class="select" id="fStatus">
+              <option value="active">在建</option>
+              <option value="done">結案</option>
+              <option value="all">全部</option>
+            </select>
+          </label>
+          <label class="field" style="flex:1;margin-bottom:0;min-width:120px">
+            <span>負責人</span>
+            <select class="select" id="fOwner"><option value="">全部</option></select>
+          </label>
+          <label class="field" style="flex:1;margin-bottom:0;min-width:120px">
+            <span>排序</span>
+            <select class="select" id="fSort">
+              <option value="due">交期最近</option>
+              <option value="pct">進度最高</option>
+              <option value="hours">投入工時最多</option>
+              <option value="code">案號</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="cards only-sm" id="projCards"></div>
+      <div class="panel hide-sm"><div class="table-scroll"><table class="grid" id="projTable"></table></div></div>
+      <p class="muted" style="margin-top:12px">
+        進度 ＝ 累計工時 ÷ 預計總時數。達 80% 轉琥珀色、超過 100% 轉紅色，代表工時已吃掉預算。點任一列可看該案所有人的工作紀錄。
+      </p>
+    </div>
+
+    <div id="projDetail" hidden></div>
+  </section>
+
+  <!-- ============ 管理後台 ============ -->
+  <section id="v-admin" hidden>
+    <nav class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-sub="proj">專案管理</button>
+      <button role="tab" aria-selected="false" data-sub="people">人員管理</button>
+    </nav>
+
+    <div id="sub-proj">
+      <div class="split">
+        <div class="panel pad">
+          <div class="eyebrow">新增</div>
+          <h3 class="h-sec">建立工程案</h3>
+          <div id="adminAlert"></div>
+          <label class="field"><span>工程案號 *</span><input class="input mono" id="nCode" placeholder="FU26-0901"></label>
+          <label class="field"><span>專案名稱 *</span><input class="input" id="nName" placeholder="乾式幫浦整機測試"></label>
+          <div class="row">
+            <label class="field" style="flex:1"><span>預計完成總時數</span><input class="input mono" type="number" id="nEst" placeholder="320"></label>
+            <label class="field" style="flex:1"><span>交期</span><input class="input" type="date" id="nDue"></label>
+          </div>
+          <label class="field"><span>負責人</span><select class="select" id="nOwner"></select></label>
+          <div class="row">
+            <label class="field" style="flex:1"><span>客戶</span><input class="input" id="nCustomer" placeholder="台積電"></label>
+            <label class="field" style="flex:1"><span>機台型號</span><input class="input" id="nModel" placeholder="iRP-S"></label>
+          </div>
+          <button class="btn btn-main wide" id="addProject">建立專案</button>
+        </div>
+
+        <div class="panel pad">
+          <div class="eyebrow" id="adminCount"></div>
+          <h3 class="h-sec">專案清單</h3>
+          <div class="cards only-sm" id="adminCards"></div>
+          <div class="table-scroll hide-sm"><table class="grid" id="adminTable"></table></div>
+          <p class="muted" style="margin-top:12px">
+            案子做完請改成「結案」而不是刪除——刪除會連同該案所有工時紀錄一起消失，結案只是從主列表收起來，歷史工時都還在。
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div id="sub-people" hidden>
+      <div class="panel pad">
+        <div class="eyebrow">註冊後自動出現在這裡</div>
+        <h3 class="h-sec">人員</h3>
+        <div class="cards only-sm" id="peopleCards"></div>
+        <div class="table-scroll hide-sm"><table class="grid" id="peopleTable"></table></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar" role="tablist">
+  <button role="tab" aria-selected="true" data-view="log"><span class="ic">⏱</span>回報工時</button>
+  <button role="tab" aria-selected="false" data-view="projects"><span class="ic">📊</span>專案列表</button>
+  <button role="tab" aria-selected="false" data-view="admin"><span class="ic">⚙</span>管理後台</button>
+</nav>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ===================== 示範資料 ===================== */
+const TODAY = '2026-11-18';
+const ME = 'u1';
+
+const PEOPLE = [
+  { id:'u1', name:'謝昌叡', account:'FSE001', dept:'工程一部', role:'admin' },
+  { id:'u2', name:'林建維', account:'FSE002', dept:'工程一部', role:'user' },
+  { id:'u3', name:'黃郁茹', account:'FSE003', dept:'工程一部', role:'user' },
+  { id:'u4', name:'陳彥靖', account:'FSE004', dept:'工程二部', role:'user' },
+  { id:'u5', name:'吳文璋', account:'FSE005', dept:'工程一部', role:'user' },
+  { id:'u6', name:'張淑秋', account:'FSE006', dept:'工程二部', role:'user' },
+  { id:'u7', name:'李冠霖', account:'FSE007', dept:'工程一部', role:'user' }
+];
+
+let PROJECTS = [
+  { id:'p1', code:'FU26-0106', name:'iRP-S 電漿清潔機台整機出貨', est:480, due:'2026-12-19', owner:'u1',
+    customer:'台積電', model:'iRP-S', status:'active', target:352,
+    tasks:['腔體組裝與氣密測試','RF 匹配器調校','PLC I/O 點位對應確認','出貨前 FAT 項目驗證','配管洩漏檢查','HMI 畫面參數校正'],
+    team:['u1','u5','u7'] },
+  { id:'p2', code:'FU26-0648', name:'SPUTTER 操作說明書改版', est:320, due:'2026-11-28', owner:'u2',
+    customer:'聯華電子', model:'SPUTTER-II', status:'active', target:274,
+    tasks:['HMI 畫面截圖更新','第三章操作流程改寫','警報代碼對照表整理','手冊排版與圖號編修','客戶回饋項目修正'],
+    team:['u2','u3'] },
+  { id:'p3', code:'FU26-0316', name:'UL 認證文件補件', est:120, due:'2026-11-21', owner:'u3',
+    customer:'', model:'', status:'active', target:138,
+    tasks:['線材規格查核','第二章圖面補件','安規爬電距離量測','送件資料彙整','審查意見回覆'],
+    team:['u3','u2'] },
+  { id:'p4', code:'FU25-0549', name:'AR+IAD 鍍膜製程調校', est:260, due:'2027-01-15', owner:'u4',
+    customer:'穩懋半導體', model:'E-Beam EV-800', status:'active', target:96,
+    tasks:['Al2O3 膜厚量測','IAD 離子源參數試打','1310nm 反射率量測','tooling factor 修正'],
+    team:['u4','u6'] },
+  { id:'p5', code:'FU26-0702', name:'MES SECS/GEM 介接開發', est:400, due:'2026-12-31', owner:'u1',
+    customer:'力積電', model:'iRP-S', status:'active', target:88,
+    tasks:['SECS-II 訊息對照表整理','HSMS 連線測試','E30 合規檢查表確認','Host 端收送驗證'],
+    team:['u1','u7'] },
+  { id:'p6', code:'FU26-0415', name:'Q 系列 PLC 定位軸整改', est:150, due:'2026-11-14', owner:'u5',
+    customer:'', model:'QD75P2N', status:'active', target:141,
+    tasks:['QD75 定位參數設定','伺服 PA01 控制模式確認','原點復歸測試','機構干涉排除'],
+    team:['u5','u1'] },
+  { id:'p7', code:'FU25-0318', name:'旋塗機台交機', est:200, due:'2026-10-24', owner:'u6',
+    customer:'日月光', model:'SC-200', status:'done', target:196,
+    tasks:['交機教育訓練','驗收項目複測','備品清點'],
+    team:['u6','u4'] }
+];
+
+/* 依 target 產生可重現的工作紀錄 */
+let seed = 20261118;
+const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+
+function shiftDate(base, days) {
+  const d = new Date(base + 'T00:00:00'); d.setDate(d.getDate() + days);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+let LOGS = [];
+let logSeq = 0;
+for (const p of PROJECTS) {
+  let left = p.target, back = p.status === 'done' ? 34 : 0;
+  while (left > 0) {
+    const h = Math.min(left, [2, 3, 4, 6, 8][Math.floor(rnd() * 5)]);
+    const uid = p.team[Math.floor(rnd() * p.team.length)];
+    const date = shiftDate(TODAY, -(back + Math.floor(rnd() * 3)));
+    LOGS.push({ id:'L' + (++logSeq), pid:p.id, uid, date, hours:h,
+      content:p.tasks[Math.floor(rnd() * p.tasks.length)] });
+    left -= h;
+    back += 1 + Math.floor(rnd() * 2);
+  }
+}
+// 確保「我的紀錄」本週看得到東西
+LOGS.push({ id:'L0a', pid:'p1', uid:ME, date:TODAY, hours:4, content:'出貨前 FAT 項目驗證（第二輪）' });
+LOGS.push({ id:'L0b', pid:'p5', uid:ME, date:TODAY, hours:3, content:'HSMS 連線測試，S1F13 建立通訊確認' });
+LOGS.push({ id:'L0c', pid:'p6', uid:ME, date:shiftDate(TODAY, -1), hours:6, content:'QD75 原點復歸異常排除，錯誤碼 1600' });
+
+/* ===================== 小工具 ===================== */
+const $ = (s) => document.querySelector(s);
+const person = (id) => PEOPLE.find((x) => x.id === id);
+const project = (id) => PROJECTS.find((x) => x.id === id);
+const hrs = (n) => (Number.isInteger(+n) ? String(+n) : (+n).toFixed(1));
+const used = (pid) => LOGS.filter((l) => l.pid === pid).reduce((s, l) => s + l.hours, 0);
+const pctOf = (u, e) => (e > 0 ? (u / e) * 100 : null);
+const lvlOf = (p) => (p == null ? 'none' : p > 100 ? 'over' : p >= 80 ? 'warn' : 'normal');
+const WD = ['日','一','二','三','四','五','六'];
+function pretty(d) { const x = new Date(d + 'T00:00:00'); return `${x.getMonth()+1}/${x.getDate()}（${WD[x.getDay()]}）`; }
+function daysLeft(due) {
+  if (!due) return null;
+  return Math.round((new Date(due + 'T00:00:00') - new Date(TODAY + 'T00:00:00')) / 86400000);
+}
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+
+let tt;
+function toast(m) {
+  const el = $('#toast'); el.textContent = m; el.classList.add('show');
+  clearTimeout(tt); tt = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+/* ===================== 分頁 ===================== */
+function setView(view) {
+  document.querySelectorAll('.nav button, .tabbar button').forEach((x) =>
+    x.setAttribute('aria-selected', String(x.dataset.view === view)));
+  ['log','projects','admin'].forEach((v) => { $('#v-' + v).hidden = v !== view; });
+  $('#projDetail').hidden = true; $('#projList').hidden = false;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+document.querySelectorAll('.nav button, .tabbar button').forEach((b) => {
+  b.addEventListener('click', () => setView(b.dataset.view));
+});
+
+/* 篩選收合（手機） */
+let filtersOpen = false;
+function syncFilters() {
+  const small = window.matchMedia('(max-width: 760px)').matches;
+  $('#filterFields').hidden = small && !filtersOpen;
+  $('#filterArrow').textContent = filtersOpen ? '▲' : '▼';
+  const n = ($('#fStatus').value !== 'active' ? 1 : 0) + ($('#fOwner').value ? 1 : 0) + ($('#fSort').value !== 'due' ? 1 : 0);
+  $('#filterCount').textContent = n;
+  $('#filterCount').hidden = n === 0;
+}
+$('#filterToggle').addEventListener('click', () => { filtersOpen = !filtersOpen; syncFilters(); });
+window.addEventListener('resize', syncFilters);
+document.querySelectorAll('.tabs button').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    ['proj','people'].forEach((v) => { $('#sub-' + v).hidden = v !== b.dataset.sub; });
+  });
+});
+
+/* ===================== 回報工時 ===================== */
+let rows = [{ k: 1, pid: '', h: '', c: '' }];
+let rowSeq = 1;
+
+function optionsHtml(sel) {
+  return ['<option value="">— 選擇案號 —</option>']
+    .concat(PROJECTS.filter((p) => p.status === 'active')
+      .map((p) => `<option value="${p.id}"${p.id === sel ? ' selected' : ''}>${esc(p.code)}　${esc(p.name)}</option>`))
+    .join('');
+}
+function drawRows() {
+  $('#logRows').innerHTML = rows.map((r, i) => `
+    <div class="log-row" data-k="${r.k}">
+      <label class="field f-wide" style="margin-bottom:0">
+        ${i === 0 ? '<span>工程案號</span>' : ''}
+        <select class="select" data-f="pid">${optionsHtml(r.pid)}</select>
+      </label>
+      <label class="field" style="margin-bottom:0">
+        ${i === 0 ? '<span>時數</span>' : ''}
+        <input class="input mono" type="number" min="0.5" max="24" step="0.5" inputmode="decimal" value="${r.h}" data-f="h" placeholder="8">
+        <div class="quick only-sm">
+          ${[2,4,8].map((n) => `<button type="button" data-quick="${r.k}:${n}">${n}h</button>`).join('')}
+        </div>
+      </label>
+      <label class="field f-wide" style="margin-bottom:0">
+        ${i === 0 ? '<span>工作內容</span>' : ''}
+        <textarea class="textarea" rows="1" data-f="c" placeholder="例：MR-J4 伺服參數調校、QD75 定位測試">${esc(r.c)}</textarea>
+      </label>
+      <div class="field" style="margin-bottom:0">
+        ${i === 0 ? '<span>&nbsp;</span>' : ''}
+        <button class="x" data-del="${r.k}" aria-label="刪除這列">✕</button>
+      </div>
+    </div>`).join('');
+
+  $('#logRows').querySelectorAll('[data-k]').forEach((el) => {
+    const k = +el.dataset.k;
+    el.querySelectorAll('[data-f]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const r = rows.find((x) => x.k === k);
+        if (r) r[inp.dataset.f] = inp.value;
+      });
+    });
+  });
+  $('#logRows').querySelectorAll('[data-quick]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const [k, n] = b.dataset.quick.split(':');
+      const r = rows.find((x) => x.k === +k);
+      if (r) { r.h = n; drawRows(); }
+    });
+  });
+  $('#logRows').querySelectorAll('[data-del]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const k = +b.dataset.del;
+      rows = rows.length === 1 ? [{ k: ++rowSeq, pid:'', h:'', c:'' }] : rows.filter((x) => x.k !== k);
+      drawRows();
+    });
+  });
+}
+$('#addRow').addEventListener('click', () => { rows.push({ k: ++rowSeq, pid:'', h:'', c:'' }); drawRows(); });
+
+$('#submitLog').addEventListener('click', () => {
+  const date = $('#logDate').value || TODAY;
+  const valid = rows.filter((r) => r.pid && +r.h > 0 && r.c.trim());
+  if (!valid.length) {
+    $('#logAlert').innerHTML = '<div class="alert" style="background:var(--danger-soft);color:var(--danger)">請至少填一筆完整的紀錄（案號、時數、工作內容都要填）</div>';
+    return;
+  }
+  valid.forEach((r) => LOGS.push({ id:'L' + (++logSeq), pid:r.pid, uid:ME, date, hours:+r.h, content:r.c.trim() }));
+  const total = valid.reduce((s, r) => s + +r.h, 0);
+  rows = [{ k: ++rowSeq, pid:'', h:'', c:'' }];
+  drawRows();
+  $('#logAlert').innerHTML = `<div class="alert alert-ok">已回報 ${valid.length} 筆，共 ${hrs(total)} 小時 ✓ 專案進度已同步更新</div>`;
+  drawMine(); drawProjects(); drawAdmin();
+  setTimeout(() => { $('#logAlert').innerHTML = ''; }, 5000);
+});
+
+let range = 'week';
+$('#rangeChips').querySelectorAll('button').forEach((b) => {
+  b.addEventListener('click', () => {
+    range = b.dataset.range;
+    $('#rangeChips').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    drawMine();
+  });
+});
+
+function drawMine() {
+  const from = range === 'week' ? shiftDate(TODAY, -2) : range === 'month' ? '2026-11-01' : '2000-01-01';
+  const mine = LOGS.filter((l) => l.uid === ME && l.date >= from).sort((a, b) => b.date.localeCompare(a.date));
+  const total = mine.reduce((s, l) => s + l.hours, 0);
+  const label = { week:'本週', month:'本月', all:'全部' }[range];
+  $('#mineSum').innerHTML = `${label}共 ${mine.length} 筆・<strong class="mono" style="color:var(--accent)">${hrs(total)}</strong> 小時`;
+
+  if (!mine.length) { $('#mineList').innerHTML = `<div class="empty"><span class="big">🗒️</span>${label}還沒有紀錄</div>`; return; }
+
+  const days = [];
+  mine.forEach((l) => {
+    let g = days.find((d) => d.date === l.date);
+    if (!g) { g = { date:l.date, items:[] }; days.push(g); }
+    g.items.push(l);
+  });
+
+  $('#mineList').innerHTML = days.map((d) => `
+    <div>
+      <div class="mine-day">
+        <span>${pretty(d.date)}</span>
+        <span class="mono">${hrs(d.items.reduce((s, x) => s + x.hours, 0))} h</span>
+      </div>
+      ${d.items.map((l) => {
+        const p = project(l.pid);
+        return `<div class="mine-item">
+          <div class="g">
+            <div><span class="code-cell">${esc(p.code)}</span>　${esc(p.name)}</div>
+            <div class="c">${esc(l.content)}</div>
+          </div>
+          <div class="h">${hrs(l.hours)} h</div>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-quiet btn-sm" data-toast="開啟修改視窗（原型未實作編輯表單）">修改</button>
+            <button class="btn btn-danger btn-sm" data-del-log="${l.id}">刪除</button>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`).join('');
+
+  bindToasts();
+  $('#mineList').querySelectorAll('[data-del-log]').forEach((b) => {
+    b.addEventListener('click', () => {
+      LOGS = LOGS.filter((l) => l.id !== b.dataset.delLog);
+      drawMine(); drawProjects(); drawAdmin();
+      toast('已刪除這筆紀錄');
+    });
+  });
+}
+
+/* ===================== 專案列表 ===================== */
+const STATUS = { active:['在建','pill-active'], paused:['暫停','pill-paused'], done:['結案','pill-done'] };
+
+function visibleProjects() {
+  const q = $('#fQ').value.trim().toLowerCase();
+  const st = $('#fStatus').value;
+  const ow = $('#fOwner').value;
+  const sort = $('#fSort').value;
+  let list = PROJECTS.map((p) => {
+    const u = used(p.id);
+    return { ...p, u, p: pctOf(u, p.est), d: daysLeft(p.due),
+      people: new Set(LOGS.filter((l) => l.pid === p.id).map((l) => l.uid)).size,
+      count: LOGS.filter((l) => l.pid === p.id).length };
+  });
+  if (st !== 'all') list = list.filter((x) => x.status === st);
+  if (ow) list = list.filter((x) => x.owner === ow);
+  if (q) list = list.filter((x) => [x.code, x.name, x.customer, x.model].join(' ').toLowerCase().includes(q));
+  const cmp = {
+    due: (a, b) => (a.d ?? 99999) - (b.d ?? 99999),
+    pct: (a, b) => (b.p ?? -1) - (a.p ?? -1),
+    hours: (a, b) => b.u - a.u,
+    code: (a, b) => a.code.localeCompare(b.code)
+  }[sort];
+  return list.sort(cmp);
+}
+
+function drawProjects() {
+  const list = visibleProjects();
+  const est = list.reduce((s, x) => s + x.est, 0);
+  const u = list.reduce((s, x) => s + x.u, 0);
+  const over = list.filter((x) => x.p != null && x.p > 100).length;
+  const late = list.filter((x) => x.d != null && x.d < 0 && x.status === 'active').length;
+
+  $('#projKpis').innerHTML = `
+    <div class="kpi"><div class="label">專案數</div><div class="value">${list.length}</div></div>
+    <div class="kpi"><div class="label">預計總時數</div><div class="value">${hrs(est)}<small>h</small></div></div>
+    <div class="kpi hi"><div class="label">累計已投入</div><div class="value">${hrs(u)}<small>h</small></div></div>
+    <div class="kpi"><div class="label">工時超支</div><div class="value" style="${over ? 'color:var(--danger)' : ''}">${over}</div></div>
+    <div class="kpi"><div class="label">已逾交期</div><div class="value" style="${late ? 'color:var(--danger)' : ''}">${late}</div></div>`;
+
+  $('#projStrip').innerHTML = `
+    <div><b>${list.length}</b><span>專案</span></div>
+    <div><b>${hrs(u)}</b><span>已投入 h</span></div>
+    <div><b class="${over ? 'alert' : ''}">${over}</b><span>超支</span></div>
+    <div><b class="${late ? 'alert' : ''}">${late}</b><span>逾期</span></div>`;
+
+  $('#projTable').innerHTML = !list.length
+    ? '<tbody><tr><td><div class="empty"><span class="big">📁</span>沒有符合條件的專案</div></td></tr></tbody>'
+    : `<thead><tr>
+        <th>案號 / 專案名稱</th><th>負責人</th><th style="min-width:190px">進度（工時）</th>
+        <th class="num">累計 / 預計</th><th class="num">交期</th><th>狀態</th>
+      </tr></thead>
+      <tbody>${list.map((x) => {
+        const lv = lvlOf(x.p);
+        return `<tr class="clickable" data-open="${x.id}">
+          <td>
+            <div class="code-cell">${esc(x.code)}</div>
+            <div style="font-weight:700">${esc(x.name)}</div>
+            ${(x.customer || x.model) ? `<div class="muted">${esc([x.customer, x.model].filter(Boolean).join('・'))}</div>` : ''}
+          </td>
+          <td style="white-space:nowrap">${esc(person(x.owner)?.name ?? '未指派')}</td>
+          <td>
+            <div style="display:flex;align-items:center;gap:9px">
+              <div class="bar ${lv}" style="flex:1"><i style="width:${Math.min(100, x.p ?? 0)}%"></i></div>
+              <span class="pct ${lv}" style="width:52px;text-align:right">${x.p == null ? '—' : Math.round(x.p) + '%'}</span>
+            </div>
+            <div class="muted" style="margin-top:3px">${x.people ? `${x.people} 人投入・${x.count} 筆紀錄` : '尚無紀錄'}</div>
+          </td>
+          <td class="num"><strong>${hrs(x.u)}</strong><span class="muted"> / ${hrs(x.est)} h</span></td>
+          <td class="num">${x.due
+            ? `<div>${x.due.slice(5)}</div><div class="${x.d < 0 ? 'pct over' : x.d <= 7 ? 'pct warn' : 'muted'}">${x.d < 0 ? `逾期 ${-x.d} 天` : `剩 ${x.d} 天`}</div>`
+            : '<span class="muted">—</span>'}</td>
+          <td><span class="pill ${STATUS[x.status][1]}">${STATUS[x.status][0]}</span></td>
+        </tr>`;
+      }).join('')}</tbody>`;
+
+  $('#projCards').innerHTML = !list.length
+    ? '<div class="panel"><div class="empty"><span class="big">📁</span>沒有符合條件的專案</div></div>'
+    : list.map((x) => {
+        const lv = lvlOf(x.p);
+        const dueTxt = x.due
+          ? `<span>${x.due.slice(5)}　<span class="${x.d < 0 ? 'pct over' : x.d <= 7 ? 'pct warn' : 'muted'}">${x.d < 0 ? `逾期 ${-x.d} 天` : `剩 ${x.d} 天`}</span></span>`
+          : '';
+        return `<article class="card tap" data-open="${x.id}">
+          <div class="card-top">
+            <div style="min-width:0">
+              <div class="code-cell">${esc(x.code)}</div>
+              <div class="card-title">${esc(x.name)}</div>
+              ${(x.customer || x.model) ? `<div class="card-sub">${esc([x.customer, x.model].filter(Boolean).join('・'))}</div>` : ''}
+            </div>
+            <span class="pill ${STATUS[x.status][1]}">${STATUS[x.status][0]}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:12px">
+            <div class="bar ${lv}" style="flex:1"><i style="width:${Math.min(100, x.p ?? 0)}%"></i></div>
+            <span class="pct ${lv}" style="font-size:15px">${x.p == null ? '—' : Math.round(x.p) + '%'}</span>
+          </div>
+          <div class="card-foot">
+            <span class="mono"><strong>${hrs(x.u)}</strong><span class="muted"> / ${hrs(x.est)} h</span></span>
+            <span class="muted">${esc(person(x.owner)?.name ?? '未指派')}</span>
+            ${dueTxt}
+          </div>
+        </article>`;
+      }).join('') + '<button class="btn btn-quiet" data-toast="已匯出 專案進度_2026-11-18.csv">匯出 CSV</button>';
+
+  document.querySelectorAll('[data-open]').forEach((el) => {
+    el.addEventListener('click', () => openDetail(el.dataset.open));
+  });
+  bindToasts();
+  syncFilters();
+}
+['#fQ', '#fStatus', '#fOwner', '#fSort'].forEach((s) =>
+  document.querySelector(s).addEventListener('input', drawProjects));
+
+/* ===================== 專案明細 ===================== */
+let detailWho = '';
+function openDetail(pid) {
+  detailWho = '';
+  $('#projList').hidden = true;
+  $('#projDetail').hidden = false;
+  drawDetail(pid);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function drawDetail(pid) {
+  const p = project(pid);
+  const logs = LOGS.filter((l) => l.pid === pid).sort((a, b) => b.date.localeCompare(a.date));
+  const u = logs.reduce((s, l) => s + l.hours, 0);
+  const pc = pctOf(u, p.est), lv = lvlOf(pc), d = daysLeft(p.due);
+  const remain = p.est - u;
+
+  const per = [];
+  logs.forEach((l) => {
+    let x = per.find((y) => y.id === l.uid);
+    if (!x) { x = { id:l.uid, hours:0, count:0 }; per.push(x); }
+    x.hours += l.hours; x.count++;
+  });
+  per.sort((a, b) => b.hours - a.hours);
+
+  const shown = detailWho ? logs.filter((l) => l.uid === detailWho) : logs;
+
+  $('#projDetail').innerHTML = `
+    <button class="back-btn" id="back">← 回專案列表</button>
+
+    <div class="panel pad" style="margin-bottom:16px">
+      <div class="detail-head">
+        <div style="flex:1;min-width:220px">
+          <div class="code-cell" style="font-size:15px">${esc(p.code)}</div>
+          <h2>${esc(p.name)}</h2>
+        </div>
+        <span class="pill ${STATUS[p.status][1]}">${STATUS[p.status][0]}</span>
+      </div>
+      <div class="meta-grid">
+        <div><span>負責人</span><strong>${esc(person(p.owner)?.name ?? '未指派')}</strong></div>
+        <div><span>客戶</span><strong>${esc(p.customer || '—')}</strong></div>
+        <div><span>機台型號</span><strong>${esc(p.model || '—')}</strong></div>
+        <div><span>交期</span><strong>${esc(p.due || '—')}
+          ${d != null ? `<span class="${d < 0 ? 'pct over' : d <= 7 ? 'pct warn' : 'muted'}" style="margin-left:6px;font-size:13px">${d < 0 ? `逾期 ${-d} 天` : `剩 ${d} 天`}</span>` : ''}
+        </strong></div>
+      </div>
+      <div style="margin-top:18px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
+          <span class="eyebrow">工時進度</span>
+          <span class="pct ${lv}" style="font-size:19px">${pc == null ? '尚未設定預計時數' : pc.toFixed(1) + '%'}</span>
+        </div>
+        <div class="bar bar-lg ${lv}"><i style="width:${Math.min(100, pc ?? 0)}%"></i></div>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="label">預計總時數</div><div class="value">${hrs(p.est)}<small>h</small></div></div>
+      <div class="kpi hi"><div class="label">累計已投入</div><div class="value">${hrs(u)}<small>h</small></div></div>
+      <div class="kpi"><div class="label">${remain >= 0 ? '剩餘可用' : '已超支'}</div>
+        <div class="value" style="${remain < 0 ? 'color:var(--danger)' : ''}">${hrs(Math.abs(remain))}<small>h</small></div></div>
+      <div class="kpi"><div class="label">投入人數</div><div class="value">${per.length}</div></div>
+      <div class="kpi"><div class="label">紀錄筆數</div><div class="value">${logs.length}</div></div>
+    </div>
+
+    <div class="split">
+      <div class="panel pad">
+        <div class="eyebrow">人力分佈</div>
+        <h3 class="h-sec">每人投入工時</h3>
+        ${per.map((x) => `
+          <div class="person" data-who="${x.id}" style="opacity:${detailWho && detailWho !== x.id ? .45 : 1}" title="點一下只看這個人的紀錄">
+            <div style="display:flex;justify-content:space-between;gap:10px">
+              <strong>${esc(person(x.id).name)}</strong><span class="mono">${hrs(x.hours)} h</span>
+            </div>
+            <div class="bar" style="margin-top:6px"><i style="width:${(x.hours / u) * 100}%;background:var(--accent)"></i></div>
+            <div class="muted" style="margin-top:3px">${((x.hours / u) * 100).toFixed(0)}%・${x.count} 筆・${esc(person(x.id).dept)}</div>
+          </div>`).join('')}
+        ${detailWho ? '<button class="btn btn-quiet btn-sm" id="clearWho" style="margin-top:12px">清除人員篩選</button>' : ''}
+      </div>
+
+      <div class="panel pad">
+        <div class="page-head" style="margin-bottom:10px">
+          <div>
+            <div class="eyebrow">Work logs</div>
+            <h3 class="h-sec" style="margin-bottom:0">工作紀錄
+              <span class="muted" style="font-weight:400">${detailWho ? esc(person(detailWho).name) + '・' : ''}${shown.length} 筆</span>
+            </h3>
+          </div>
+          <button class="btn btn-quiet btn-sm" data-toast="已匯出 ${esc(p.code)}_工作紀錄.csv">匯出 CSV</button>
+        </div>
+        <div class="only-sm">
+          ${shown.map((l) => `<div class="mine-item">
+            <div class="g">
+              <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">
+                <span class="mono" style="font-size:13px;color:var(--ink-3)">${pretty(l.date)}</span>
+                <strong style="${l.uid === ME ? 'font-weight:900' : ''}">${esc(person(l.uid).name)}</strong>
+              </div>
+              <div class="c">${esc(l.content)}</div>
+            </div>
+            <div class="h">${hrs(l.hours)} h</div>
+          </div>`).join('')}
+        </div>
+        <div class="table-scroll hide-sm">
+          <table class="grid">
+            <thead><tr><th>日期</th><th>姓名</th><th class="num">時數</th><th>工作內容</th></tr></thead>
+            <tbody>${shown.map((l) => `<tr>
+              <td class="mono" style="white-space:nowrap">${pretty(l.date)}</td>
+              <td style="white-space:nowrap;${l.uid === ME ? 'font-weight:700' : ''}">${esc(person(l.uid).name)}</td>
+              <td class="num">${hrs(l.hours)}</td>
+              <td class="wrap-cell">${esc(l.content)}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+
+  $('#back').addEventListener('click', () => { $('#projDetail').hidden = true; $('#projList').hidden = false; });
+  $('#projDetail').querySelectorAll('[data-who]').forEach((el) => {
+    el.addEventListener('click', () => { detailWho = detailWho === el.dataset.who ? '' : el.dataset.who; drawDetail(pid); });
+  });
+  const cw = $('#clearWho');
+  if (cw) cw.addEventListener('click', () => { detailWho = ''; drawDetail(pid); });
+  bindToasts();
+}
+
+/* ===================== 管理後台 ===================== */
+function drawAdmin() {
+  const list = PROJECTS.map((p) => ({ ...p, u: used(p.id) }));
+  $('#adminCount').textContent = `目前共 ${list.length} 案`;
+  $('#adminTable').innerHTML = `
+    <thead><tr><th>案號 / 名稱</th><th>負責人</th><th class="num">累計 / 預計</th><th class="num">交期</th><th>狀態</th><th></th></tr></thead>
+    <tbody>${list.map((p) => `<tr>
+      <td><div class="code-cell">${esc(p.code)}</div><div style="font-weight:700">${esc(p.name)}</div>
+        ${(p.customer || p.model) ? `<div class="muted">${esc([p.customer, p.model].filter(Boolean).join('・'))}</div>` : ''}</td>
+      <td style="white-space:nowrap">${esc(person(p.owner)?.name ?? '—')}</td>
+      <td class="num"><strong>${hrs(p.u)}</strong><span class="muted"> / ${hrs(p.est)}</span></td>
+      <td class="num mono" style="white-space:nowrap">${esc(p.due || '—')}</td>
+      <td><select class="select" style="padding:4px 7px;font-size:13px" data-st="${p.id}">
+        <option value="active"${p.status === 'active' ? ' selected' : ''}>在建</option>
+        <option value="paused"${p.status === 'paused' ? ' selected' : ''}>暫停</option>
+        <option value="done"${p.status === 'done' ? ' selected' : ''}>結案</option>
+      </select></td>
+      <td style="white-space:nowrap">
+        <button class="btn btn-quiet btn-sm" data-toast="開啟編輯表單（原型未實作）">編輯</button>
+        <button class="btn btn-danger btn-sm" data-delproj="${p.id}">刪除</button>
+      </td>
+    </tr>`).join('')}</tbody>`;
+
+  $('#adminCards').innerHTML = list.map((p) => `
+    <article class="card">
+      <div class="card-top">
+        <div style="min-width:0">
+          <div class="code-cell">${esc(p.code)}</div>
+          <div class="card-title">${esc(p.name)}</div>
+          ${(p.customer || p.model) ? `<div class="card-sub">${esc([p.customer, p.model].filter(Boolean).join('・'))}</div>` : ''}
+        </div>
+        <select class="select" style="width:auto;padding:6px 8px;font-size:13px" data-st="${p.id}">
+          <option value="active"${p.status === 'active' ? ' selected' : ''}>在建</option>
+          <option value="paused"${p.status === 'paused' ? ' selected' : ''}>暫停</option>
+          <option value="done"${p.status === 'done' ? ' selected' : ''}>結案</option>
+        </select>
+      </div>
+      <div class="card-foot">
+        <span class="mono"><strong>${hrs(p.u)}</strong><span class="muted"> / ${hrs(p.est)} h</span></span>
+        <span class="muted">${esc(person(p.owner)?.name ?? '未指派')}</span>
+        <span class="muted mono">${esc(p.due || '無交期')}</span>
+      </div>
+      <div class="card-actions">
+        <button class="btn btn-quiet btn-sm" data-toast="開啟編輯表單（原型未實作）">編輯</button>
+        <button class="btn btn-danger btn-sm" data-delproj="${p.id}">刪除</button>
+      </div>
+    </article>`).join('');
+
+  document.querySelectorAll('[data-st]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      project(sel.dataset.st).status = sel.value;
+      drawProjects(); drawAdmin(); drawRows();
+      toast('狀態已更新');
+    });
+  });
+  document.querySelectorAll('[data-delproj]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const p = project(b.dataset.delproj);
+      const n = LOGS.filter((l) => l.pid === p.id).length;
+      PROJECTS = PROJECTS.filter((x) => x.id !== p.id);
+      LOGS = LOGS.filter((l) => l.pid !== p.id);
+      drawProjects(); drawAdmin(); drawRows(); drawMine(); fillOwners();
+      toast(`已刪除 ${p.code}，連同 ${n} 筆工時紀錄`);
+    });
+  });
+  bindToasts();
+}
+
+$('#addProject').addEventListener('click', () => {
+  const code = $('#nCode').value.trim(), name = $('#nName').value.trim();
+  if (!code || !name) {
+    $('#adminAlert').innerHTML = '<div class="alert" style="background:var(--danger-soft);color:var(--danger)">案號和專案名稱都要填</div>';
+    return;
+  }
+  PROJECTS.unshift({
+    id: 'p' + Date.now(), code, name,
+    est: +$('#nEst').value || 0, due: $('#nDue').value || '', owner: $('#nOwner').value,
+    customer: $('#nCustomer').value.trim(), model: $('#nModel').value.trim(),
+    status: 'active', tasks: [], team: []
+  });
+  ['#nCode','#nName','#nEst','#nDue','#nCustomer','#nModel'].forEach((s) => { document.querySelector(s).value = ''; });
+  $('#adminAlert').innerHTML = `<div class="alert alert-ok">「${esc(code)}」已建立 ✓ 同事回報工時時就選得到這個案號了</div>`;
+  drawAdmin(); drawProjects(); drawRows(); fillOwners();
+  setTimeout(() => { $('#adminAlert').innerHTML = ''; }, 5000);
+});
+
+function fillOwners() {
+  const cur = $('#fOwner').value;
+  $('#fOwner').innerHTML = '<option value="">全部</option>' +
+    PEOPLE.map((x) => `<option value="${x.id}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  $('#nOwner').innerHTML = PEOPLE.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+}
+
+/* 人員 */
+$('#peopleTable').innerHTML = `
+  <thead><tr><th>姓名</th><th>登入帳號</th><th>部門</th><th class="num">本月工時</th><th>權限</th></tr></thead>
+  <tbody>${PEOPLE.map((x) => {
+    const h = LOGS.filter((l) => l.uid === x.id && l.date >= '2026-11-01').reduce((s, l) => s + l.hours, 0);
+    return `<tr>
+      <td style="font-weight:700">${esc(x.name)}</td>
+      <td class="mono" style="font-size:13px">${esc(x.account)}</td>
+      <td>${esc(x.dept)}</td>
+      <td class="num"><strong>${hrs(h)}</strong><span class="muted"> h</span></td>
+      <td>${x.role === 'admin' ? '<span class="pill pill-active">管理員</span>' : '<span class="muted">一般同事</span>'}</td>
+    </tr>`;
+  }).join('')}</tbody>`;
+
+/* 人員卡片（手機） */
+$('#peopleCards').innerHTML = PEOPLE.map((x) => {
+  const h = LOGS.filter((l) => l.uid === x.id && l.date >= '2026-11-01').reduce((s, l) => s + l.hours, 0);
+  return `<article class="card">
+    <div class="card-top">
+      <div>
+        <div class="card-title">${esc(x.name)}</div>
+        <div class="card-sub mono">${esc(x.account)}・${esc(x.dept)}</div>
+      </div>
+      <span class="mono" style="font-weight:600">${hrs(h)} h</span>
+    </div>
+    <div class="card-foot">
+      ${x.role === 'admin' ? '<span class="pill pill-active">管理員</span>' : '<span class="muted">一般同事</span>'}
+      <span class="muted">本月工時</span>
+    </div>
+  </article>`;
+}).join('');
+
+function bindToasts() {
+  document.querySelectorAll('[data-toast]').forEach((b) => {
+    if (b.dataset.bound) return;
+    b.dataset.bound = '1';
+    b.addEventListener('click', () => toast(b.dataset.toast));
+  });
+}
+
+/* ===================== 起始 ===================== */
+fillOwners();
+drawRows();
+drawMine();
+drawProjects();
+drawAdmin();
+bindToasts();
+</script>
