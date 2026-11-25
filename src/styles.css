@@ -421,3 +421,69 @@ table.grid tbody tr.clickable:hover { background: var(--surface-2); }
   .kpi-strip b.alert { color: var(--danger); }
   .kpi-strip span { font-size: 11px; color: var(--ink-3); }
 }
+
+/* ============================================================
+   v2：請假、當天合計、下載
+   ============================================================ */
+
+/* 工作／請假切換 */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 5px; }
+.seg button {
+  border: 0; background: var(--surface); color: var(--ink-3); cursor: pointer;
+  padding: 3px 13px; font-size: 12.5px; font-weight: 700; line-height: 1.5;
+}
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.seg button.leave[aria-pressed="true"] { background: var(--warn); color: #fff; }
+
+/* 請假列用琥珀底色，跟工作列一眼分開 */
+.log-row.is-leave {
+  background: var(--warn-soft); border-radius: 10px;
+  padding-left: 10px; padding-right: 10px; margin: 4px -10px; border-bottom-color: transparent;
+}
+
+.pill-leave { background: var(--warn-soft); color: var(--warn); }
+
+/* 當天合計列 */
+.day-sum {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-top: 14px; padding: 10px 13px; border-radius: 10px; font-size: 14px;
+  background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line);
+}
+.day-sum b { color: var(--ink); }
+.day-sum .tag { font-weight: 700; white-space: nowrap; }
+.day-sum.ok { background: var(--ok-soft); }
+.day-sum.ok .tag { color: var(--ok); }
+.day-sum.short { background: var(--warn-soft); }
+.day-sum.short .tag { color: var(--warn); }
+.day-sum.off .tag { color: var(--ink-3); }
+
+/* 下載列 */
+.dl-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line);
+}
+.dl-row .select { width: auto; min-width: 140px; }
+.dl-row .muted { flex: 1 1 auto; }
+
+@media (max-width: 760px) {
+  .log-row.is-leave { margin: 4px -8px; padding-left: 8px; padding-right: 8px; }
+  .dl-row .muted { flex: 1 1 100%; }
+  .dl-row .select { flex: 1; }
+}
+
+/* ---------- v2：後台設定 ---------- */
+.settings { display: grid; gap: 16px; max-width: 760px; }
+.switch-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; font-weight: 700; cursor: pointer; }
+.switch-row input { width: 20px; height: 20px; accent-color: var(--accent); }
+.checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.checklist li { display: flex; gap: 10px; align-items: baseline; font-size: 14px; }
+.checklist li span:first-child { width: 18px; font-weight: 800; flex: none; }
+.checklist li.ok span:first-child { color: var(--ok, #1a7f4b); }
+.checklist li.todo { color: var(--ink-3); }
+.preview-box { background: var(--bg); border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; margin: 4px 0 12px; font-size: 14px; }
+.hol-list { display: grid; gap: 6px; }
+.hol { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; font-size: 14px; }
+.hol .grow { flex: 1; min-width: 0; }
+.hol.past { opacity: .5; }
+@media (max-width: 640px) { .settings { gap: 12px; } }

@@ -1,27 +1,55 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
-import { hrs, todayStr } from '../lib/utils.js'
+import { hrs, todayStr, prettyDate, isOffDay } from '../lib/utils.js'
+import { WORK_TYPES, DAILY_MIN_HOURS } from '../lib/constants.js'
+import { fetchAll, fetchReport, downloadTimesheet, recentMonths, monthBounds } from '../lib/reportData.js'
+import { monthSummary } from '../lib/timesheet.js'
+
+const TABS = [['projects', '專案管理'], ['people', '人員管理'], ['reports', '工時報表'], ['settings', '系統設定']]
 
 export default function AdminPage({ profile }) {
   const [tab, setTab] = useState('projects')
   return (
     <>
       <div className="tabs">
-        <button className={tab === 'projects' ? 'active' : ''} onClick={() => setTab('projects')}>專案管理</button>
-        <button className={tab === 'people' ? 'active' : ''} onClick={() => setTab('people')}>人員管理</button>
+        {TABS.map(([k, t]) => (
+          <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{t}</button>
+        ))}
       </div>
       {tab === 'projects' && <ProjectsTab profile={profile} />}
       {tab === 'people' && <PeopleTab profile={profile} />}
+      {tab === 'reports' && <ReportsTab />}
+      {tab === 'settings' && <SettingsTab />}
     </>
   )
+}
+
+/** RPC 錯誤翻成人話 */
+function rpcError(e) {
+  if (!e) return ''
+  if (e.code === 'PGRST202' || /Could not find the function/i.test(e.message)) {
+    return '資料庫還沒有這個功能：請先到 Supabase 的 SQL Editor 執行 supabase/automation.sql。'
+  }
+  return e.message
+}
+
+/** 等 pg_net 拿到對方伺服器（LINE／Edge Function）的回應，最多等約 12 秒 */
+async function waitHttpResult(id) {
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 1500))
+    const { data, error } = await supabase.rpc('http_request_result', { p_id: id })
+    if (error) return { error: rpcError(error) }
+    if (data && data.done) return data
+  }
+  return { timeout: true }
 }
 
 /* ============================================================
    專案管理
    ============================================================ */
 const emptyForm = {
-  code: '', name: '', estimated_hours: '', due_date: '',
-  owner_id: '', customer: '', machine_model: '', status: 'active', note: ''
+  code: '', name: '', estimated_hours: '', due_date: '', owner_id: '',
+  customer: '', machine_model: '', status: 'active', work_type: '有效', note: ''
 }
 
 function ProjectsTab({ profile }) {
@@ -47,16 +75,22 @@ function ProjectsTab({ profile }) {
   useEffect(() => { load() }, [])
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const label = (p) => (p.code ? `${p.code} ${p.name}` : p.name)
+
+  // 同案號已有幾個工作事項（提示用，不擋）
+  const sameCode = useMemo(() => {
+    const c = form.code.trim().toUpperCase()
+    if (!c) return 0
+    return list.filter((p) => p.id !== editId && (p.code || '').toUpperCase() === c).length
+  }, [form.code, list, editId])
 
   async function submit(e) {
     e.preventDefault()
     setErr(''); setMsg(''); setBusy(true)
     try {
-      if (!form.code.trim()) throw new Error('請填工程案號')
-      if (!form.name.trim()) throw new Error('請填專案名稱')
-
+      if (!form.name.trim()) throw new Error('請填工作事項名稱')
       const payload = {
-        code: form.code.trim(),
+        code: form.code.trim() || null,
         name: form.name.trim(),
         estimated_hours: Number(form.estimated_hours || 0),
         due_date: form.due_date || null,
@@ -64,22 +98,22 @@ function ProjectsTab({ profile }) {
         customer: form.customer.trim() || null,
         machine_model: form.machine_model.trim() || null,
         status: form.status,
+        work_type: form.work_type,
         note: form.note.trim() || null
       }
-
       if (editId) {
         const { error } = await supabase.from('projects').update(payload).eq('id', editId)
         if (error) throw error
-        setMsg(`「${payload.code}」已更新 ✓`)
+        setMsg(`「${label(payload)}」已更新 ✓`)
       } else {
         const { error } = await supabase.from('projects').insert({ ...payload, created_by: profile.id })
         if (error) throw error
-        setMsg(`「${payload.code}」已建立 ✓`)
+        setMsg(`「${label(payload)}」已建立 ✓`)
       }
       setForm(emptyForm); setEditId(null); load()
       setTimeout(() => setMsg(''), 3500)
     } catch (e2) {
-      setErr(/duplicate key|idx_projects_code/i.test(e2.message) ? '這個案號已經存在了' : e2.message)
+      setErr(e2.message)
     } finally {
       setBusy(false)
     }
@@ -88,17 +122,17 @@ function ProjectsTab({ profile }) {
   function startEdit(p) {
     setEditId(p.id)
     setForm({
-      code: p.code, name: p.name, estimated_hours: String(p.estimated_hours ?? ''),
+      code: p.code ?? '', name: p.name, estimated_hours: String(p.estimated_hours ?? ''),
       due_date: p.due_date ?? '', owner_id: p.owner_id ?? '', customer: p.customer ?? '',
-      machine_model: p.machine_model ?? '', status: p.status, note: p.note ?? ''
+      machine_model: p.machine_model ?? '', status: p.status, work_type: p.work_type || '有效', note: p.note ?? ''
     })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   async function remove(p) {
     if (p.log_count > 0) {
-      if (!confirm(`「${p.code}」已經有 ${p.log_count} 筆工時紀錄，刪除專案會把那些紀錄一起刪掉。\n\n建議改成把狀態設為「結案」保留歷史。確定要刪除嗎？`)) return
-    } else if (!confirm(`確定刪除「${p.code} ${p.name}」？`)) return
+      if (!confirm(`「${label(p)}」已經有 ${p.log_count} 筆工時紀錄，刪除會把那些紀錄一起刪掉。\n\n建議改成把狀態設為「結案」保留歷史。確定要刪除嗎？`)) return
+    } else if (!confirm(`確定刪除「${label(p)}」？`)) return
     const { error } = await supabase.from('projects').delete().eq('id', p.id)
     if (error) { setErr(error.message); return }
     if (editId === p.id) { setEditId(null); setForm(emptyForm) }
@@ -111,24 +145,33 @@ function ProjectsTab({ profile }) {
   }
 
   const shown = showDone ? list : list.filter((p) => p.status !== 'done')
+  const statusSelect = (p, small) => (
+    <select className="select" style={{ width: 'auto', padding: small ? '4px 7px' : '6px 8px', fontSize: 13 }}
+            value={p.status} onChange={(e) => quickStatus(p, e.target.value)} aria-label="狀態">
+      <option value="active">在建</option>
+      <option value="paused">暫停</option>
+      <option value="done">結案</option>
+    </select>
+  )
 
   return (
     <div className="split">
       <div className="panel pad">
         <div className="eyebrow">{editId ? '修改中' : '新增'}</div>
-        <h3 className="h-sec">{editId ? `編輯 ${form.code}` : '建立工程案'}</h3>
+        <h3 className="h-sec">{editId ? `編輯 ${label(form)}` : '建立工作事項'}</h3>
 
         {err && <div className="alert alert-error">{err}</div>}
         {msg && <div className="alert alert-ok">{msg}</div>}
 
         <form onSubmit={submit}>
           <label className="field">
-            <span>工程案號 *</span>
-            <input className="input mono" value={form.code} onChange={set('code')} placeholder="FU26-0106" />
+            <span>工程案號</span>
+            <input className="input mono" value={form.code} onChange={set('code')} placeholder="FU26-0316（內部工作可留空）" />
+            {sameCode > 0 && <small className="field-hint">這個案號底下已有 {sameCode} 個工作事項，可以再加。</small>}
           </label>
           <label className="field">
-            <span>專案名稱 *</span>
-            <input className="input" value={form.name} onChange={set('name')} placeholder="SPUTTER 介面改版" />
+            <span>工作事項名稱 *</span>
+            <input className="input" value={form.name} onChange={set('name')} placeholder="美國源杰 UL 文件製作" />
           </label>
           <div className="row">
             <label className="field" style={{ flex: 1 }}>
@@ -141,17 +184,25 @@ function ProjectsTab({ profile }) {
               <input className="input" type="date" value={form.due_date} onChange={set('due_date')} />
             </label>
           </div>
-          <label className="field">
-            <span>負責人</span>
-            <select className="select" value={form.owner_id} onChange={set('owner_id')}>
-              <option value="">未指派</option>
-              {people.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-            </select>
-          </label>
+          <div className="row">
+            <label className="field" style={{ flex: 1 }}>
+              <span>負責人</span>
+              <select className="select" value={form.owner_id} onChange={set('owner_id')}>
+                <option value="">未指派</option>
+                {people.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+            </label>
+            <label className="field" style={{ flex: 1 }}>
+              <span>工時性質</span>
+              <select className="select" value={form.work_type} onChange={set('work_type')}>
+                {WORK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </label>
+          </div>
           <div className="row">
             <label className="field" style={{ flex: 1 }}>
               <span>客戶</span>
-              <input className="input" value={form.customer} onChange={set('customer')} placeholder="台積電" />
+              <input className="input" value={form.customer} onChange={set('customer')} placeholder="源杰" />
             </label>
             <label className="field" style={{ flex: 1 }}>
               <span>機台型號</span>
@@ -170,16 +221,15 @@ function ProjectsTab({ profile }) {
             <span>備註</span>
             <textarea className="textarea" value={form.note} onChange={set('note')} />
           </label>
+          <p className="muted" style={{ marginTop: -4 }}>
+            工時性質：有效＝執行工程（專案）工作；無效中有效＝會議等；無效＝非屬以上。會印在工時表的 D 欄。
+          </p>
 
           <div className="row">
             {editId && (
-              <button type="button" className="btn btn-quiet" onClick={() => { setEditId(null); setForm(emptyForm); setErr('') }}>
-                取消編輯
-              </button>
+              <button type="button" className="btn btn-quiet" onClick={() => { setEditId(null); setForm(emptyForm); setErr('') }}>取消編輯</button>
             )}
-            <button className="btn btn-main" disabled={busy}>
-              {busy ? '處理中…' : editId ? '儲存變更' : '建立專案'}
-            </button>
+            <button className="btn btn-main" disabled={busy}>{busy ? '處理中…' : editId ? '儲存變更' : '建立'}</button>
           </div>
         </form>
       </div>
@@ -187,8 +237,8 @@ function ProjectsTab({ profile }) {
       <div className="panel pad">
         <div className="page-head" style={{ marginBottom: 10 }}>
           <div>
-            <div className="eyebrow">目前共 {shown.length} 案</div>
-            <h3 className="h-sec" style={{ marginBottom: 0 }}>專案清單</h3>
+            <div className="eyebrow">目前共 {shown.length} 項</div>
+            <h3 className="h-sec" style={{ marginBottom: 0 }}>工作事項清單</h3>
           </div>
           <label className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
             <input type="checkbox" checked={showDone} onChange={() => setShowDone(!showDone)} />
@@ -197,84 +247,68 @@ function ProjectsTab({ profile }) {
         </div>
 
         {shown.length === 0 ? (
-          <div className="empty"><span className="big">📁</span>還沒有建立任何工程案</div>
+          <div className="empty"><span className="big">📁</span>還沒有建立任何工作事項</div>
         ) : (
           <>
-          {/* 手機：卡片 */}
-          <div className="cards only-sm">
-            {shown.map((p) => (
-              <article className="card" key={p.id}>
-                <div className="card-top">
-                  <div style={{ minWidth: 0 }}>
-                    <div className="code-cell">{p.code}</div>
-                    <div className="card-title">{p.name}</div>
-                    {(p.customer || p.machine_model) && (
-                      <div className="card-sub">{[p.customer, p.machine_model].filter(Boolean).join('・')}</div>
-                    )}
+            <div className="cards only-sm">
+              {shown.map((p) => (
+                <article className="card" key={p.id}>
+                  <div className="card-top">
+                    <div style={{ minWidth: 0 }}>
+                      {p.code && <div className="code-cell">{p.code}</div>}
+                      <div className="card-title">{p.name}</div>
+                      <div className="card-sub">{[p.work_type, p.customer, p.machine_model].filter(Boolean).join('・')}</div>
+                    </div>
+                    {statusSelect(p)}
                   </div>
-                  <select className="select" style={{ width: 'auto', padding: '6px 8px', fontSize: 13 }}
-                          value={p.status} onChange={(e) => quickStatus(p, e.target.value)}>
-                    <option value="active">在建</option>
-                    <option value="paused">暫停</option>
-                    <option value="done">結案</option>
-                  </select>
-                </div>
-                <div className="card-foot">
-                  <span className="mono"><strong>{hrs(p.used_hours)}</strong><span className="muted"> / {hrs(p.estimated_hours)} h</span></span>
-                  <span className="muted">{p.owner?.name ?? '未指派'}</span>
-                  <span className="muted mono">{p.due_date ?? '無交期'}</span>
-                </div>
-                <div className="card-actions">
-                  <button className="btn btn-quiet btn-sm" onClick={() => startEdit(p)}>編輯</button>
-                  <button className="btn btn-danger btn-sm" onClick={() => remove(p)}>刪除</button>
-                </div>
-              </article>
-            ))}
-          </div>
+                  <div className="card-foot">
+                    <span className="mono"><strong>{hrs(p.used_hours)}</strong><span className="muted"> / {hrs(p.estimated_hours)} h</span></span>
+                    <span className="muted">{p.owner?.name ?? '未指派'}</span>
+                    <span className="muted mono">{p.due_date ?? '無交期'}</span>
+                  </div>
+                  <div className="card-actions">
+                    <button className="btn btn-quiet btn-sm" onClick={() => startEdit(p)}>編輯</button>
+                    <button className="btn btn-danger btn-sm" onClick={() => remove(p)}>刪除</button>
+                  </div>
+                </article>
+              ))}
+            </div>
 
-          {/* 桌機：表格 */}
-          <div className="table-scroll hide-sm">
-            <table className="grid">
-              <thead>
-                <tr>
-                  <th>案號 / 名稱</th><th>負責人</th>
-                  <th className="num">累計 / 預計</th><th className="num">交期</th><th>狀態</th><th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((p) => (
-                  <tr key={p.id}>
-                    <td>
-                      <div className="code-cell">{p.code}</div>
-                      <div style={{ fontWeight: 700 }}>{p.name}</div>
-                      {(p.customer || p.machine_model) && (
-                        <div className="muted">{[p.customer, p.machine_model].filter(Boolean).join('・')}</div>
-                      )}
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{p.owner?.name ?? <span className="muted">—</span>}</td>
-                    <td className="num"><strong>{hrs(p.used_hours)}</strong><span className="muted"> / {hrs(p.estimated_hours)}</span></td>
-                    <td className="num mono" style={{ whiteSpace: 'nowrap' }}>{p.due_date ?? '—'}</td>
-                    <td>
-                      <select className="select" style={{ padding: '4px 7px', fontSize: 13 }}
-                              value={p.status} onChange={(e) => quickStatus(p, e.target.value)}>
-                        <option value="active">在建</option>
-                        <option value="paused">暫停</option>
-                        <option value="done">結案</option>
-                      </select>
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <button className="btn btn-quiet btn-sm" onClick={() => startEdit(p)}>編輯</button>{' '}
-                      <button className="btn btn-danger btn-sm" onClick={() => remove(p)}>刪除</button>
-                    </td>
+            <div className="table-scroll hide-sm">
+              <table className="grid">
+                <thead>
+                  <tr>
+                    <th>案號 / 工作事項</th><th>性質</th><th>負責人</th>
+                    <th className="num">累計 / 預計</th><th className="num">交期</th><th>狀態</th><th></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {shown.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        {p.code && <div className="code-cell">{p.code}</div>}
+                        <div style={{ fontWeight: 700 }}>{p.name}</div>
+                        {(p.customer || p.machine_model) && <div className="muted">{[p.customer, p.machine_model].filter(Boolean).join('・')}</div>}
+                      </td>
+                      <td className="muted" style={{ whiteSpace: 'nowrap' }}>{p.work_type}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{p.owner?.name ?? <span className="muted">—</span>}</td>
+                      <td className="num"><strong>{hrs(p.used_hours)}</strong><span className="muted"> / {hrs(p.estimated_hours)}</span></td>
+                      <td className="num mono" style={{ whiteSpace: 'nowrap' }}>{p.due_date ?? '—'}</td>
+                      <td>{statusSelect(p, true)}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="btn btn-quiet btn-sm" onClick={() => startEdit(p)}>編輯</button>{' '}
+                        <button className="btn btn-danger btn-sm" onClick={() => remove(p)}>刪除</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
         <p className="muted" style={{ marginTop: 12 }}>
-          案子做完建議改成「結案」而不是刪除 —— 刪除會連同該案的所有工時紀錄一起消失，結案只是從主列表收起來，歷史工時都還在。
+          做完的請改成「結案」而不是刪除：刪除會連同所有工時紀錄一起消失，結案只是從清單收起來。
+          同一個案號可以建多個工作事項（例如 FU26-0316 底下分「鍍膜測試」「UL 文件製作」），工時表上會各佔一列。
         </p>
       </div>
     </div>
@@ -282,7 +316,7 @@ function ProjectsTab({ profile }) {
 }
 
 /* ============================================================
-   人員管理
+   人員管理（含下班提醒勾選）
    ============================================================ */
 function PeopleTab({ profile }) {
   const [people, setPeople] = useState([])
@@ -290,16 +324,20 @@ function PeopleTab({ profile }) {
   const [err, setErr] = useState('')
 
   async function load() {
-    const { data, error } = await supabase.from('profiles').select('*').order('created_at')
+    const { data, error } = await supabase.from('profiles').select('*').order('username')
     if (error) setErr(error.message)
     setPeople(data || [])
 
-    // 本月每人工時
-    const first = `${todayStr().slice(0, 7)}-01`
-    const { data: logs } = await supabase.from('work_logs').select('user_id, hours').gte('work_date', first)
-    const m = {}
-    for (const l of logs || []) m[l.user_id] = (m[l.user_id] || 0) + Number(l.hours)
-    setStats(m)
+    const { from, to } = monthBounds(todayStr().slice(0, 7))
+    try {
+      const logs = await fetchAll(() => supabase.from('work_logs').select('user_id, hours, entry_type').gte('work_date', from).lte('work_date', to))
+      const m = {}
+      for (const l of logs) {
+        const x = (m[l.user_id] ||= { work: 0, leave: 0 })
+        x[l.entry_type === 'leave' ? 'leave' : 'work'] += Number(l.hours)
+      }
+      setStats(m)
+    } catch (e) { setErr(e.message) }
   }
   useEffect(() => { load() }, [])
 
@@ -309,24 +347,36 @@ function PeopleTab({ profile }) {
     load()
   }
 
+  const remindOn = people.filter((p) => p.is_active && p.remind).length
+
   return (
     <div className="panel pad">
       <div className="eyebrow">註冊後自動出現在這裡</div>
-      <h3 className="h-sec">人員 <span className="muted" style={{ fontWeight: 400 }}>{people.length} 人</span></h3>
+      <h3 className="h-sec">人員 <span className="muted" style={{ fontWeight: 400 }}>{people.length} 人・{remindOn} 人列入下班提醒</span></h3>
       {err && <div className="alert alert-error">{err}</div>}
+      <p className="muted" style={{ marginTop: -6 }}>
+        勾選「下班提醒」的人，平日 17:50 若當天還沒填滿 {DAILY_MIN_HOURS} 小時，名字會出現在 LINE 群組的提醒訊息裡。
+        不需要提醒的人（例如外勤、主管）取消勾選即可。
+      </p>
 
-      {/* 手機：卡片 */}
       <div className="cards only-sm">
         {people.map((p) => (
           <article className="card" key={p.id}>
             <div className="card-top">
               <div>
-                <div className="card-title">{p.name}</div>
+                <div className="card-title">{p.name}{!p.is_active && <span className="muted">（停用）</span>}</div>
                 <div className="card-sub mono">{p.username || '—'}</div>
               </div>
-              <span className="mono" style={{ fontWeight: 600 }}>{hrs(stats[p.id] || 0)} h</span>
+              <span className="mono" style={{ fontWeight: 600, textAlign: 'right' }}>
+                {hrs(stats[p.id]?.work || 0)} h
+                {stats[p.id]?.leave ? <div className="muted" style={{ fontWeight: 400 }}>請假 {hrs(stats[p.id].leave)} h</div> : null}
+              </span>
             </div>
-            <div className="row" style={{ marginTop: 10 }}>
+            <label className="switch-row">
+              <input type="checkbox" checked={p.remind} disabled={!p.is_active} onChange={() => update(p, { remind: !p.remind })} />
+              <span>下班提醒</span>
+            </label>
+            <div className="row" style={{ marginTop: 8 }}>
               <label className="field" style={{ marginBottom: 0 }}>
                 <span>部門</span>
                 <input className="input" defaultValue={p.department || ''}
@@ -334,8 +384,7 @@ function PeopleTab({ profile }) {
               </label>
               <label className="field" style={{ marginBottom: 0 }}>
                 <span>權限</span>
-                <select className="select" value={p.role} disabled={p.id === profile.id}
-                        onChange={(e) => update(p, { role: e.target.value })}>
+                <select className="select" value={p.role} disabled={p.id === profile.id} onChange={(e) => update(p, { role: e.target.value })}>
                   <option value="user">一般同事</option>
                   <option value="admin">管理員</option>
                 </select>
@@ -348,26 +397,37 @@ function PeopleTab({ profile }) {
       <div className="table-scroll hide-sm">
         <table className="grid">
           <thead>
-            <tr><th>姓名</th><th>登入帳號</th><th>部門</th><th className="num">本月工時</th><th>權限</th><th>狀態</th></tr>
+            <tr>
+              <th>姓名</th><th>登入帳號</th><th>部門</th>
+              <th className="num">本月工作</th><th className="num">本月請假</th>
+              <th>下班提醒</th><th>權限</th><th>狀態</th>
+            </tr>
           </thead>
           <tbody>
             {people.map((p) => (
               <tr key={p.id}>
                 <td style={{ fontWeight: 700 }}>{p.name}</td>
                 <td className="mono" style={{ fontSize: 13 }}>{p.username || '—'}</td>
-                <td style={{ width: 150 }}>
+                <td style={{ width: 140 }}>
                   <input className="input" style={{ padding: '5px 8px' }} defaultValue={p.department || ''}
                          onBlur={(e) => e.target.value !== (p.department || '') && update(p, { department: e.target.value })} />
                 </td>
-                <td className="num"><strong>{hrs(stats[p.id] || 0)}</strong><span className="muted"> h</span></td>
-                <td style={{ width: 130 }}>
+                <td className="num"><strong>{hrs(stats[p.id]?.work || 0)}</strong><span className="muted"> h</span></td>
+                <td className="num">{stats[p.id]?.leave ? <>{hrs(stats[p.id].leave)}<span className="muted"> h</span></> : <span className="muted">—</span>}</td>
+                <td>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={p.remind} disabled={!p.is_active} onChange={() => update(p, { remind: !p.remind })} />
+                    {p.remind ? '提醒' : '不提醒'}
+                  </label>
+                </td>
+                <td style={{ width: 120 }}>
                   <select className="select" style={{ padding: '5px 8px' }} value={p.role} disabled={p.id === profile.id}
                           onChange={(e) => update(p, { role: e.target.value })}>
                     <option value="user">一般同事</option>
                     <option value="admin">管理員</option>
                   </select>
                 </td>
-                <td style={{ width: 110 }}>
+                <td style={{ width: 90 }}>
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
                     <input type="checkbox" checked={p.is_active} disabled={p.id === profile.id}
                            onChange={() => update(p, { is_active: !p.is_active })} />
@@ -382,8 +442,366 @@ function PeopleTab({ profile }) {
 
       <p className="muted" style={{ marginTop: 14 }}>
         同事忘記密碼時，到 Supabase 的 SQL Editor 執行：<br />
-        <code>update auth.users set encrypted_password = crypt('新密碼', gen_salt('bf')) where email = '帳號@fse.local';</code>
+        <code>update auth.users set encrypted_password = crypt('新密碼', gen_salt('bf')) where email = '帳號小寫@fse.local';</code>
       </p>
+    </div>
+  )
+}
+
+/* ============================================================
+   工時報表：下載部門工時表、立即寄送
+   ============================================================ */
+function ReportsTab() {
+  const months = useMemo(() => recentMonths(12), [])
+  const [month, setMonth] = useState(months[0])
+  const [report, setReport] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState('')
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true); setErr('')
+      try {
+        const isCurrent = month === todayStr().slice(0, 7)
+        setReport(await fetchReport(month, { asOf: isCurrent ? todayStr() : null }))
+      } catch (e) { setErr(e.message) }
+      setLoading(false)
+    })()
+  }, [month])
+
+  const summary = useMemo(() => (report ? monthSummary(report) : []), [report])
+
+  async function download() {
+    setBusy('dl'); setErr('')
+    try { await downloadTimesheet(report) } catch (e) { setErr(`下載失敗：${e.message}`) }
+    setBusy('')
+  }
+
+  async function sendNow() {
+    setBusy('mail'); setErr(''); setMsg('')
+    const { data, error } = await supabase.rpc('send_weekly_report', { p_test: true })
+    if (error) { setErr(rpcError(error)); setBusy(''); return }
+    if (!data?.sent) { setErr(`沒有寄出：${data?.reason}`); setBusy(''); return }
+    setMsg(`已送出寄信請求（收件：${data.recipients}），等待寄信服務回應…`)
+    const r = await waitHttpResult(data.request_id)
+    if (r.error) setErr(r.error)
+    else if (r.timeout) setMsg('寄信服務還在處理，請 1～2 分鐘後檢查信箱。沒收到的話到 Supabase → Edge Functions → weekly-report → Logs 查看。')
+    else if (r.status_code >= 200 && r.status_code < 300) setMsg(`寄出成功 ✓ 請到 ${data.recipients} 收信。`)
+    else setErr(`寄信失敗（HTTP ${r.status_code ?? '—'}）：${r.content || r.error_msg || '沒有回應內容'}`)
+    setBusy('')
+  }
+
+  return (
+    <div className="panel pad">
+      <div className="page-head" style={{ marginBottom: 12 }}>
+        <div>
+          <div className="eyebrow">公司格式・一人一個工作表</div>
+          <h3 className="h-sec" style={{ marginBottom: 0 }}>工時報表</h3>
+        </div>
+        <div className="row" style={{ flex: '0 1 auto' }}>
+          <select className="select shrink" style={{ width: 'auto' }} value={month} onChange={(e) => setMonth(e.target.value)} aria-label="月份">
+            {months.map((m) => <option key={m} value={m}>{m.replace('-', ' 年 ')} 月</option>)}
+          </select>
+          <button className="btn btn-main shrink" onClick={download} disabled={loading || !!busy || !report}>
+            {busy === 'dl' ? '產生中…' : '下載部門工時表'}
+          </button>
+        </div>
+      </div>
+
+      {err && <div className="alert alert-error">{err}</div>}
+      {msg && <div className="alert alert-ok">{msg}</div>}
+
+      <p className="muted" style={{ marginTop: 0 }}>
+        檔案裡有：總表（每人合計與平日未滿 {DAILY_MIN_HOURS} 小時的日期）、每人一張公司格式工時表、全部的工作明細。
+        日期欄依月份自動產生（1 號到月底），週末與假日灰底。
+      </p>
+
+      {loading ? <div className="spinner" /> : (
+        <>
+          <div className="cards only-sm">
+            {summary.map((s) => (
+              <article className="card" key={s.name}>
+                <div className="card-top">
+                  <div className="card-title">{s.name}</div>
+                  <span className="mono" style={{ fontWeight: 600 }}>{hrs(s.total)} h</span>
+                </div>
+                <div className="card-foot">
+                  <span className="muted">請假 {hrs(s.leave)} h</span>
+                  <span className={s.short.length ? 'pct over' : 'muted'}>{s.short.length ? `未滿 ${DAILY_MIN_HOURS}h：${s.short.join('、')}` : '平日都有填滿'}</span>
+                </div>
+              </article>
+            ))}
+          </div>
+          <div className="table-scroll hide-sm">
+            <table className="grid">
+              <thead><tr><th>姓名</th><th className="num">合計</th><th className="num">其中請假</th><th>平日未滿 {DAILY_MIN_HOURS} 小時的日期</th></tr></thead>
+              <tbody>
+                {summary.map((s) => (
+                  <tr key={s.name}>
+                    <td style={{ fontWeight: 700 }}>{s.name}</td>
+                    <td className="num"><strong>{hrs(s.total)}</strong></td>
+                    <td className="num">{s.leave ? hrs(s.leave) : <span className="muted">—</span>}</td>
+                    <td className={s.short.length ? 'pct over' : 'muted'} style={{ fontFamily: 'inherit' }}>
+                      {s.short.length ? s.short.join('、') : '都有填滿'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      <div className="dl-row">
+        <span className="muted">每週五 18:30 自動寄出本月（累計至當天）的工時表；每月第一個週五會再附上個月的完整版。</span>
+        <button className="btn btn-quiet btn-sm" onClick={sendNow} disabled={!!busy}>
+          {busy === 'mail' ? '寄送中…' : '立即寄一份測試'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   系統設定：LINE 提醒、Email 週報、假日
+   ============================================================ */
+function SettingsTab() {
+  const [s, setS] = useState(null)
+  const [status, setStatus] = useState(null)
+  const [statusErr, setStatusErr] = useState('')
+  const [missingToday, setMissingToday] = useState(null)
+  const [holidays, setHolidays] = useState([])
+  const [newHol, setNewHol] = useState({ day: '', name: '' })
+  const [lineToken, setLineToken] = useState('')
+  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState('')
+
+  const defaultFn = `${import.meta.env.VITE_SUPABASE_URL || 'https://你的專案.supabase.co'}/functions/v1/weekly-report`
+
+  async function load() {
+    const [{ data: st, error }, { data: hs }] = await Promise.all([
+      supabase.from('app_settings').select('*').eq('id', 1).maybeSingle(),
+      supabase.from('holidays').select('*').order('day')
+    ])
+    if (error) setErr(error.message)
+    setS(st ? {
+      ...st,
+      site_url: st.site_url || window.location.origin,
+      report_function_url: st.report_function_url || defaultFn
+    } : null)
+    setHolidays(hs || [])
+
+    const r = await supabase.rpc('automation_status')
+    if (r.error) { setStatus(null); setStatusErr(rpcError(r.error)) } else { setStatus(r.data); setStatusErr('') }
+
+    // 今天還沒填滿的人（預覽 17:50 會發出的名單）
+    const today = todayStr()
+    const [{ data: ppl }, { data: logs }] = await Promise.all([
+      supabase.from('profiles').select('id, name, is_active, remind'),
+      supabase.from('work_logs').select('user_id, hours').eq('work_date', today)
+    ])
+    const sum = {}
+    for (const l of logs || []) sum[l.user_id] = (sum[l.user_id] || 0) + Number(l.hours)
+    setMissingToday((ppl || []).filter((p) => p.is_active && p.remind && (sum[p.id] || 0) < DAILY_MIN_HOURS).map((p) => `${p.name}（${hrs(sum[p.id] || 0)}h）`))
+  }
+  useEffect(() => { load() }, []) // eslint-disable-line
+
+  const set = (k) => (e) => setS({ ...s, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
+
+  async function save() {
+    setErr(''); setMsg(''); setBusy('save')
+    const emails = (s.report_emails || '').split(/[,，;\s]+/).filter(Boolean)
+    const bad = emails.find((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))
+    if (bad) { setErr(`這個信箱格式不對：${bad}`); setBusy(''); return false }
+    if (s.line_group_id && !/^[CR][0-9a-f]{32}$/.test(s.line_group_id.trim())) {
+      setErr('LINE 群組 ID 應該是 C 開頭、後面 32 個英數字（例如 C1234…）。請再確認一次。'); setBusy(''); return false
+    }
+    const { error } = await supabase.from('app_settings').update({
+      site_url: (s.site_url || '').trim() || null,
+      remind_enabled: !!s.remind_enabled,
+      line_group_id: (s.line_group_id || '').trim() || null,
+      report_enabled: !!s.report_enabled,
+      report_emails: emails.join(', ') || null,
+      report_function_url: (s.report_function_url || '').trim() || null,
+      updated_at: new Date().toISOString()
+    }).eq('id', 1)
+    setBusy('')
+    if (error) { setErr(error.message); return false }
+    setMsg('設定已儲存 ✓')
+    setTimeout(() => setMsg(''), 3000)
+    return true
+  }
+
+  async function testLine() {
+    setErr(''); setMsg(''); setBusy('line')
+    if (!(await save())) return
+    setBusy('line')
+    const { data, error } = await supabase.rpc('send_daily_reminder', { p_test: true })
+    if (error) { setErr(rpcError(error)); setBusy(''); return }
+    if (!data?.sent) { setErr(`沒有送出：${data?.reason}`); setBusy(''); return }
+    setMsg('已送出，等待 LINE 回應…')
+    const r = await waitHttpResult(data.request_id)
+    if (r.error) setErr(r.error)
+    else if (r.timeout) setMsg('LINE 還沒回應，請看一下群組有沒有收到。')
+    else if (r.status_code === 200) setMsg('LINE 群組應該已經收到測試訊息 ✓')
+    else setErr(`LINE 回覆錯誤（HTTP ${r.status_code ?? '—'}）：${r.content || r.error_msg}。401＝Token 錯、400＝群組 ID 錯或 Bot 不在群組裡、429＝本月免費則數用完。`)
+    setBusy('')
+  }
+
+  async function saveToken() {
+    setErr(''); setMsg(''); setBusy('token')
+    const { error } = await supabase.rpc('set_line_token', { p_token: lineToken })
+    setBusy('')
+    if (error) { setErr(rpcError(error)); return }
+    setLineToken('')
+    setMsg('LINE Token 已安全存進 Vault ✓')
+    load()
+  }
+
+  async function addHoliday(e) {
+    e.preventDefault()
+    if (!newHol.day) return
+    const { error } = await supabase.from('holidays').upsert({ day: newHol.day, name: newHol.name.trim() || '假日' })
+    if (error) { setErr(error.message); return }
+    setNewHol({ day: '', name: '' })
+    load()
+  }
+  async function delHoliday(h) {
+    const { error } = await supabase.from('holidays').delete().eq('day', h.day)
+    if (error) { setErr(error.message); return }
+    load()
+  }
+
+  if (!s) return err ? <div className="alert alert-error">{err}</div> : <div className="spinner" />
+
+  const Check = ({ ok, children }) => <li className={ok ? 'ok' : 'todo'}><span>{ok ? '✓' : '○'}</span>{children}</li>
+  const job = (name) => status?.jobs?.find((j) => j.name === name)
+  const today = todayStr()
+
+  return (
+    <div className="settings">
+      {err && <div className="alert alert-error">{err}</div>}
+      {msg && <div className="alert alert-ok">{msg}</div>}
+
+      {/* 自動化設定檢查 */}
+      <div className="panel pad">
+        <div className="eyebrow">自動化設定進度</div>
+        <h3 className="h-sec">檢查清單</h3>
+        {statusErr ? <div className="alert alert-info">{statusErr}</div> : status && (
+          <ul className="checklist">
+            <Check ok={status.pg_cron && status.pg_net}>排程擴充功能 pg_cron、pg_net 已啟用</Check>
+            <Check ok={status.line_token}>LINE Channel access token 已存入 Vault</Check>
+            <Check ok={status.report_secret}>週報密鑰已建立（Edge Function 的 REPORT_SECRET 要填同一串）</Check>
+            <Check ok={!!job('worklog-daily-reminder')}>每日提醒排程：平日 17:50 {job('worklog-daily-reminder') && <span className="muted">（{job('worklog-daily-reminder').schedule} UTC）</span>}</Check>
+            <Check ok={!!job('worklog-weekly-report')}>週報排程：週五 18:30 {job('worklog-weekly-report') && <span className="muted">（{job('worklog-weekly-report').schedule} UTC）</span>}</Check>
+          </ul>
+        )}
+      </div>
+
+      {/* LINE 提醒 */}
+      <div className="panel pad">
+        <div className="eyebrow">平日 17:50</div>
+        <h3 className="h-sec">LINE 群組下班提醒</h3>
+        <label className="switch-row">
+          <input type="checkbox" checked={!!s.remind_enabled} onChange={set('remind_enabled')} />
+          <span>啟用每日提醒</span>
+        </label>
+        <label className="field">
+          <span>LINE Channel access token {status?.line_token && <span className="pct normal">（已設定 ✓）</span>}</span>
+          <div className="row" style={{ flexWrap: 'nowrap' }}>
+            <input className="input mono" type="password" autoComplete="off" value={lineToken}
+                   onChange={(e) => setLineToken(e.target.value)}
+                   placeholder={status?.line_token ? '要換新的才需要再貼' : '貼上天才小助手的 Channel access token'} />
+            <button type="button" className="btn btn-quiet shrink" onClick={saveToken} disabled={!lineToken.trim() || !!busy}>
+              {busy === 'token' ? '存入中…' : '存入'}
+            </button>
+          </div>
+          <small className="field-hint">LINE Developers → 你的 Channel → Messaging API → 最下面的 Channel access token。存進資料庫的加密保險箱，網頁上讀不回來。</small>
+        </label>
+        <label className="field">
+          <span>LINE 群組 ID</span>
+          <input className="input mono" value={s.line_group_id || ''} onChange={set('line_group_id')} placeholder="C 開頭的 33 碼" />
+          <small className="field-hint">在群組裡對天才小助手傳「群組ID」取得（要先在 Apps Script 加上那段程式，見說明文件）。</small>
+        </label>
+        <label className="field">
+          <span>系統網址（附在提醒訊息裡）</span>
+          <input className="input" value={s.site_url || ''} onChange={set('site_url')} />
+        </label>
+        <div className="preview-box">
+          <div className="muted">今天（{prettyDate(today)}）目前還沒填滿的人：</div>
+          <div style={{ marginTop: 4 }}>
+            {isOffDay(today, new Map(holidays.map((h) => [h.day, h.name])))
+              ? <span className="muted">今天是週末／假日，不會發提醒。</span>
+              : missingToday === null ? '…' : missingToday.length ? missingToday.join('、') : <span className="pct normal">大家都填滿了，17:50 不會發訊息</span>}
+          </div>
+        </div>
+        <p className="muted">
+          有人沒填滿時才會發；全部填滿就不發。LINE 推播到群組是「每位成員各算一則」，
+          所以群組越小越省免費額度。
+        </p>
+        <div className="row">
+          <button className="btn btn-quiet shrink" onClick={testLine} disabled={!!busy}>{busy === 'line' ? '發送中…' : '發一則測試訊息到群組'}</button>
+        </div>
+      </div>
+
+      {/* Email 週報 */}
+      <div className="panel pad">
+        <div className="eyebrow">每週五 18:30</div>
+        <h3 className="h-sec">Email 週報</h3>
+        <label className="switch-row">
+          <input type="checkbox" checked={!!s.report_enabled} onChange={set('report_enabled')} />
+          <span>啟用週五自動寄送</span>
+        </label>
+        <label className="field">
+          <span>收件信箱（多個用逗號分隔）</span>
+          <input className="input" value={s.report_emails || ''} onChange={set('report_emails')} placeholder="you@gmail.com" />
+          <small className="field-hint">用 Resend 免費寄件地址時，只能寄到你註冊 Resend 的那個信箱。</small>
+        </label>
+        <label className="field">
+          <span>Edge Function 網址</span>
+          <input className="input mono" value={s.report_function_url || ''} onChange={set('report_function_url')} />
+        </label>
+        <p className="muted">寄信測試請到「工時報表」分頁按「立即寄一份測試」。</p>
+      </div>
+
+      <div className="row">
+        <div style={{ flex: 1 }} />
+        <button className="btn btn-main shrink" onClick={save} disabled={!!busy}>{busy === 'save' ? '儲存中…' : '儲存設定'}</button>
+      </div>
+
+      {/* 假日 */}
+      <div className="panel pad">
+        <div className="eyebrow">國定假日、公司休假</div>
+        <h3 className="h-sec">假日清單</h3>
+        <p className="muted" style={{ marginTop: -6 }}>
+          列在這裡的日子：不用填滿 {DAILY_MIN_HOURS} 小時、17:50 不發提醒、工時表上灰底。週六日本來就自動排除，不用加。
+        </p>
+        <form className="row" onSubmit={addHoliday} style={{ marginBottom: 12 }}>
+          <label className="field" style={{ marginBottom: 0, flex: 1, minWidth: 150 }}>
+            <span>日期</span>
+            <input className="input" type="date" value={newHol.day} onChange={(e) => setNewHol({ ...newHol, day: e.target.value })} />
+          </label>
+          <label className="field" style={{ marginBottom: 0, flex: 2, minWidth: 150 }}>
+            <span>名稱</span>
+            <input className="input" value={newHol.name} onChange={(e) => setNewHol({ ...newHol, name: e.target.value })} placeholder="行憲紀念日" />
+          </label>
+          <button className="btn btn-quiet shrink" disabled={!newHol.day}>加入</button>
+        </form>
+        {holidays.length === 0 ? <div className="muted">還沒有設定假日。</div> : (
+          <div className="hol-list">
+            {holidays.map((h) => (
+              <div key={h.day} className={`hol${h.day < today ? ' past' : ''}`}>
+                <span className="mono">{h.day}</span>
+                <span className="grow">{prettyDate(h.day).replace(/^\d+\/\d+/, '')} {h.name}</span>
+                <button className="btn btn-danger btn-sm" onClick={() => delHoliday(h)}>刪除</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

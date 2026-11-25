@@ -80,3 +80,24 @@ export function downloadCsv(filename, rows) {
   document.body.removeChild(a)
   URL.revokeObjectURL(url)
 }
+
+/** 週六日 */
+export function isWeekend(dateStr) {
+  const wd = new Date(`${dateStr}T00:00:00`).getDay()
+  return wd === 0 || wd === 6
+}
+
+/** 週末或假日（不用填滿 8 小時） */
+export function isOffDay(dateStr, holidayMap) {
+  return isWeekend(dateStr) || Boolean(holidayMap && holidayMap.has(dateStr))
+}
+
+/** 顯示用案號：沒有案號的內部工作顯示「—」 */
+export function codeOf(project) {
+  return project?.code || '—'
+}
+
+/** 下拉選單用的專案名稱：「FU26-0316　鍍膜測試」或只有名稱 */
+export function projectLabel(p) {
+  return p.code ? `${p.code}　${p.name}` : p.name
+}

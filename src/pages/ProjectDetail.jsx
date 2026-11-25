@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
+import { fetchAll } from '../lib/reportData.js'
 import { hrs, pct, pctLevel, daysLeft, prettyDate, downloadCsv } from '../lib/utils.js'
 
 const STATUS = { active: ['在建', 'pill-active'], paused: ['暫停', 'pill-paused'], done: ['結案', 'pill-done'] }
@@ -13,13 +14,14 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
   useEffect(() => {
     (async () => {
       setLoading(true)
-      const [{ data: p }, { data: l }] = await Promise.all([
+      const [{ data: p }, l] = await Promise.all([
         supabase.from('projects').select('*, owner:owner_id(name)').eq('id', projectId).maybeSingle(),
-        supabase.from('work_logs')
+        fetchAll(() => supabase.from('work_logs')
           .select('*, profiles(id, name, department)')
           .eq('project_id', projectId)
           .order('work_date', { ascending: false })
           .order('created_at', { ascending: false })
+          .order('id'))
       ])
       setProject(p)
       setLogs(l || [])
@@ -52,7 +54,7 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
   function exportCsv() {
     const head = ['日期', '姓名', '部門', '時數', '工作內容']
     const body = shownLogs.map((r) => [r.work_date, r.profiles?.name ?? '', r.profiles?.department ?? '', hrs(r.hours), r.content])
-    downloadCsv(`${project.code}_工作紀錄.csv`, [head, ...body])
+    downloadCsv(`${project.code || project.name}_工作紀錄.csv`, [head, ...body])
   }
 
   if (loading) return <div className="spinner" />
@@ -67,7 +69,7 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
       <div className="panel pad" style={{ marginBottom: 16 }}>
         <div className="detail-head">
           <div style={{ flex: 1, minWidth: 220 }}>
-            <div className="code-cell" style={{ fontSize: 15 }}>{project.code}</div>
+            {project.code && <div className="code-cell" style={{ fontSize: 15 }}>{project.code}</div>}
             <h2>{project.name}</h2>
           </div>
           <span className={`pill ${STATUS[project.status][1]}`}>{STATUS[project.status][0]}</span>

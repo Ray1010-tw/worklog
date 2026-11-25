@@ -191,3 +191,85 @@ grant select on public.project_progress to authenticated;
 --  先在網站上註冊一個帳號，再回來執行下面這行（帳號換成你註冊的）
 -- ============================================================
 -- update public.profiles set role = 'admin' where lower(username) = lower('FSE001');
+
+-- ============================================================
+--  v2 升級（2026/11）：請假、工時性質、無案號工作、下班提醒、假日
+--  已經跑過 v1 的人，把整份 schema.sql 重新貼上執行即可；
+--  這段全部可重複執行，不會動到既有資料。
+-- ============================================================
+
+-- ---------- 專案：案號可留空（內部研發等無案號工作）、工時性質 ----------
+alter table public.projects alter column code drop not null;
+-- 同一個案號底下可以有多個工作事項（例：FU26-0316 鍍膜測試／UL 文件製作／電控箱修改），所以案號不再唯一
+drop index if exists public.idx_projects_code;
+create index if not exists idx_projects_code_lookup on public.projects (upper(code));
+alter table public.projects add column if not exists work_type text not null default '有效';
+alter table public.projects drop constraint if exists projects_work_type_chk;
+alter table public.projects add constraint projects_work_type_chk
+  check (work_type in ('有效', '無效', '無效中有效'));
+
+-- ---------- 工作紀錄：可以是「工作」或「請假」 ----------
+--   工作：一定有 project_id，沒有 leave_type
+--   請假：一定有 leave_type（特休、病假…），沒有 project_id
+alter table public.work_logs add column if not exists entry_type text not null default 'work';
+alter table public.work_logs add column if not exists leave_type text;
+alter table public.work_logs alter column project_id drop not null;
+alter table public.work_logs drop constraint if exists work_logs_kind_chk;
+alter table public.work_logs add constraint work_logs_kind_chk check (
+  (entry_type = 'work'  and project_id is not null and leave_type is null) or
+  (entry_type = 'leave' and project_id is null     and leave_type is not null)
+);
+alter table public.work_logs alter column content set default '';
+
+-- ---------- 人員：是否列入下班提醒（管理員在後台勾選） ----------
+alter table public.profiles add column if not exists remind boolean not null default true;
+
+-- ---------- 假日清單（平日不用填滿 8 小時、不發提醒） ----------
+create table if not exists public.holidays (
+  day        date primary key,
+  name       text not null default '',
+  created_at timestamptz not null default now()
+);
+
+-- ---------- 系統設定（只有一列） ----------
+create table if not exists public.app_settings (
+  id                  int primary key default 1 check (id = 1),
+  site_url            text,                           -- 系統網址，提醒訊息裡會附上
+  remind_enabled      boolean not null default false, -- 17:50 LINE 群組提醒總開關
+  line_group_id       text,                           -- 天才小助手所在群組的 ID（C 開頭）
+  report_enabled      boolean not null default false, -- 週五自動寄週報總開關
+  report_emails       text,                           -- 收件信箱，多個用逗號分隔
+  report_function_url text,                           -- Edge Function 網址
+  updated_at          timestamptz not null default now()
+);
+insert into public.app_settings (id) values (1) on conflict (id) do nothing;
+
+-- ---------- 台灣時區的「今天」 ----------
+create or replace function public.tw_today()
+returns date language sql stable as $$
+  select (now() at time zone 'Asia/Taipei')::date;
+$$;
+
+-- ---------- RLS ----------
+alter table public.holidays     enable row level security;
+alter table public.app_settings enable row level security;
+
+drop policy if exists holidays_select on public.holidays;
+create policy holidays_select on public.holidays
+  for select to authenticated using (true);
+
+drop policy if exists holidays_admin on public.holidays;
+create policy holidays_admin on public.holidays
+  for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- 系統設定只有管理員看得到（裡面有群組 ID、收件信箱）
+drop policy if exists app_settings_admin on public.app_settings;
+create policy app_settings_admin on public.app_settings
+  for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ============================================================
+--  ★ 把自己設為管理員（帳號換成你的）
+-- ============================================================
+-- update public.profiles set role = 'admin' where lower(username) = lower('FSE163');

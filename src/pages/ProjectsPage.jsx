@@ -45,7 +45,7 @@ export default function ProjectsPage({ onOpen }) {
     const s = {
       due: (a, b) => (a.d ?? 99999) - (b.d ?? 99999),
       pct: (a, b) => (b.p ?? -1) - (a.p ?? -1),
-      code: (a, b) => String(a.code).localeCompare(String(b.code)),
+      code: (a, b) => String(a.code || '\uffff').localeCompare(String(b.code || '\uffff')),
       hours: (a, b) => Number(b.used_hours) - Number(a.used_hours)
     }[sort]
     return withPct.sort(s)
@@ -65,7 +65,7 @@ export default function ProjectsPage({ onOpen }) {
   function exportCsv() {
     const head = ['案號', '專案名稱', '負責人', '客戶', '機台型號', '預計時數', '累計工時', '進度%', '交期', '剩餘天數', '狀態']
     const body = shown.map((r) => [
-      r.code, r.name, r.owner?.name ?? '', r.customer ?? '', r.machine_model ?? '',
+      r.code ?? '', r.name, r.owner?.name ?? '', r.customer ?? '', r.machine_model ?? '',
       hrs(r.estimated_hours), hrs(r.used_hours),
       r.p == null ? '' : r.p.toFixed(1), r.due_date ?? '', r.d ?? '', STATUS[r.status][0]
     ])
@@ -168,7 +168,7 @@ export default function ProjectsPage({ onOpen }) {
                 <article key={r.id} className="card tap" onClick={() => onOpen(r.id)}>
                   <div className="card-top">
                     <div style={{ minWidth: 0 }}>
-                      <div className="code-cell">{r.code}</div>
+                      {r.code && <div className="code-cell">{r.code}</div>}
                       <div className="card-title">{r.name}</div>
                       {(r.customer || r.machine_model) && (
                         <div className="card-sub">{[r.customer, r.machine_model].filter(Boolean).join('・')}</div>
@@ -220,7 +220,7 @@ export default function ProjectsPage({ onOpen }) {
                     return (
                       <tr key={r.id} className="clickable" onClick={() => onOpen(r.id)}>
                         <td>
-                          <div className="code-cell">{r.code}</div>
+                          {r.code && <div className="code-cell">{r.code}</div>}
                           <div style={{ fontWeight: 700 }}>{r.name}</div>
                           {(r.customer || r.machine_model) && (
                             <div className="muted">{[r.customer, r.machine_model].filter(Boolean).join('・')}</div>
