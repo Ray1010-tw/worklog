@@ -32,7 +32,7 @@ create table if not exists public.projects (
   customer         text,                           -- 客戶
   machine_model    text,                           -- 機台型號
   status           text not null default 'active'
-                   check (status in ('active','paused','done')),            -- 在建/暫停/結案
+                   check (status in ('active','paused','done')),            -- 在線/暫停/結案
   note             text,
   created_by       uuid references public.profiles(id) on delete set null,
   created_at       timestamptz not null default now()
@@ -214,11 +214,7 @@ alter table public.projects add constraint projects_work_type_chk
 alter table public.work_logs add column if not exists entry_type text not null default 'work';
 alter table public.work_logs add column if not exists leave_type text;
 alter table public.work_logs alter column project_id drop not null;
-alter table public.work_logs drop constraint if exists work_logs_kind_chk;
-alter table public.work_logs add constraint work_logs_kind_chk check (
-  (entry_type = 'work'  and project_id is not null and leave_type is null) or
-  (entry_type = 'leave' and project_id is null     and leave_type is not null)
-);
+-- （work_logs_kind_chk 檢查條件在下面 v3 區塊統一建立）
 alter table public.work_logs alter column content set default '';
 
 -- ---------- 人員：是否列入下班提醒（管理員在後台勾選） ----------
@@ -273,3 +269,18 @@ create policy app_settings_admin on public.app_settings
 --  ★ 把自己設為管理員（帳號換成你的）
 -- ============================================================
 -- update public.profiles set role = 'admin' where lower(username) = lower('FSE163');
+
+
+-- ============================================================
+-- v3：專案型態（協助幫忙）、工作事項可自由填寫
+-- ============================================================
+alter table public.projects add column if not exists kind text not null default 'project';
+alter table public.projects drop constraint if exists projects_kind_chk;
+alter table public.projects add constraint projects_kind_chk check (kind in ('project','assist'));
+
+alter table public.work_logs add column if not exists task_text text;
+alter table public.work_logs drop constraint if exists work_logs_kind_chk;
+alter table public.work_logs add constraint work_logs_kind_chk check (
+  (entry_type = 'work'  and leave_type is null and (project_id is not null or coalesce(btrim(task_text), '') <> '')) or
+  (entry_type = 'leave' and project_id is null and leave_type is not null)
+);

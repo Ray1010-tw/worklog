@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
 import { hrs, pct, pctLevel, daysLeft, downloadCsv } from '../lib/utils.js'
-
-const STATUS = { active: ['在建', 'pill-active'], paused: ['暫停', 'pill-paused'], done: ['結案', 'pill-done'] }
+import { PROJECT_STATUS as STATUS } from '../lib/constants.js'
 
 export default function ProjectsPage({ onOpen }) {
   const [rows, setRows] = useState([])
@@ -41,7 +40,9 @@ export default function ProjectsPage({ onOpen }) {
       list = list.filter((r) =>
         [r.code, r.name, r.customer, r.machine_model].filter(Boolean).join(' ').toLowerCase().includes(k))
     }
-    const withPct = list.map((r) => ({ ...r, p: pct(r.used_hours, r.estimated_hours), d: daysLeft(r.due_date) }))
+    const withPct = list.map((r) => r.kind === 'assist'
+      ? { ...r, p: null, d: null }
+      : { ...r, p: pct(r.used_hours, r.estimated_hours), d: daysLeft(r.due_date) })
     const s = {
       due: (a, b) => (a.d ?? 99999) - (b.d ?? 99999),
       pct: (a, b) => (b.p ?? -1) - (a.p ?? -1),
@@ -63,9 +64,9 @@ export default function ProjectsPage({ onOpen }) {
   const activeFilters = (status !== 'active' ? 1 : 0) + (owner ? 1 : 0) + (sort !== 'due' ? 1 : 0)
 
   function exportCsv() {
-    const head = ['案號', '專案名稱', '負責人', '客戶', '機台型號', '預計時數', '累計工時', '進度%', '交期', '剩餘天數', '狀態']
+    const head = ['案號', '專案名稱', '型態', '負責人', '客戶', '機台型號', '預計時數', '累計工時', '進度%', '交期', '剩餘天數', '狀態']
     const body = shown.map((r) => [
-      r.code ?? '', r.name, r.owner?.name ?? '', r.customer ?? '', r.machine_model ?? '',
+      r.code ?? '', r.name, r.kind === 'assist' ? '協助幫忙' : '一般專案', r.owner?.name ?? '', r.customer ?? '', r.machine_model ?? '',
       hrs(r.estimated_hours), hrs(r.used_hours),
       r.p == null ? '' : r.p.toFixed(1), r.due_date ?? '', r.d ?? '', STATUS[r.status][0]
     ])
@@ -85,7 +86,7 @@ export default function ProjectsPage({ onOpen }) {
       <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 130 }}>
         <span>狀態</span>
         <select className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="active">在建</option>
+          <option value="active">在線</option>
           <option value="paused">暫停</option>
           <option value="done">結案</option>
           <option value="all">全部</option>
@@ -169,7 +170,7 @@ export default function ProjectsPage({ onOpen }) {
                   <div className="card-top">
                     <div style={{ minWidth: 0 }}>
                       {r.code && <div className="code-cell">{r.code}</div>}
-                      <div className="card-title">{r.name}</div>
+                      <div className="card-title">{r.name}{r.kind === 'assist' && <span className="pill pill-assist" style={{ marginLeft: 6 }}>協助</span>}</div>
                       {(r.customer || r.machine_model) && (
                         <div className="card-sub">{[r.customer, r.machine_model].filter(Boolean).join('・')}</div>
                       )}
@@ -177,6 +178,9 @@ export default function ProjectsPage({ onOpen }) {
                     <span className={`pill ${STATUS[r.status][1]}`}>{STATUS[r.status][0]}</span>
                   </div>
 
+                  {r.kind === 'assist' ? (
+                    <div className="assist-note" style={{ marginTop: 10 }}>協助幫忙・不設預計時數，只統計投入工時</div>
+                  ) : (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 }}>
                     <div className={`bar ${lvl}`} style={{ flex: 1 }}>
                       <i style={{ width: `${Math.min(100, r.p ?? 0)}%` }} />
@@ -185,11 +189,12 @@ export default function ProjectsPage({ onOpen }) {
                       {r.p == null ? '—' : `${r.p.toFixed(0)}%`}
                     </span>
                   </div>
+                  )}
 
                   <div className="card-foot">
                     <span className="mono">
                       <strong>{hrs(r.used_hours)}</strong>
-                      <span className="muted"> / {hrs(r.estimated_hours)} h</span>
+                      <span className="muted">{r.kind === 'assist' ? ' h' : ` / ${hrs(r.estimated_hours)} h`}</span>
                     </span>
                     <span className="muted">{r.owner?.name ?? '未指派'}</span>
                     {r.due_date && <span>{r.due_date.slice(5)}　{dueText(r)}</span>}
@@ -221,13 +226,14 @@ export default function ProjectsPage({ onOpen }) {
                       <tr key={r.id} className="clickable" onClick={() => onOpen(r.id)}>
                         <td>
                           {r.code && <div className="code-cell">{r.code}</div>}
-                          <div style={{ fontWeight: 700 }}>{r.name}</div>
+                          <div style={{ fontWeight: 700 }}>{r.name}{r.kind === 'assist' && <span className="pill pill-assist" style={{ marginLeft: 6 }}>協助</span>}</div>
                           {(r.customer || r.machine_model) && (
                             <div className="muted">{[r.customer, r.machine_model].filter(Boolean).join('・')}</div>
                           )}
                         </td>
                         <td>{r.owner?.name ?? <span className="muted">未指派</span>}</td>
                         <td>
+                          {r.kind === 'assist' ? <div className="assist-note">協助幫忙（不計進度）</div> : (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
                             <div className={`bar ${lvl}`} style={{ flex: 1 }}>
                               <i style={{ width: `${Math.min(100, r.p ?? 0)}%` }} />
@@ -236,13 +242,14 @@ export default function ProjectsPage({ onOpen }) {
                               {r.p == null ? '—' : `${r.p.toFixed(0)}%`}
                             </span>
                           </div>
+                          )}
                           <div className="muted" style={{ marginTop: 3 }}>
                             {r.people_count > 0 ? `${r.people_count} 人投入・${r.log_count} 筆紀錄` : '尚無紀錄'}
                           </div>
                         </td>
                         <td className="num">
                           <strong>{hrs(r.used_hours)}</strong>
-                          <span className="muted"> / {hrs(r.estimated_hours)} h</span>
+                          <span className="muted">{r.kind === 'assist' ? ' h' : ` / ${hrs(r.estimated_hours)} h`}</span>
                         </td>
                         <td className="num">
                           {r.due_date

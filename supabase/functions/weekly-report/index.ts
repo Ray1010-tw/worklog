@@ -20,6 +20,16 @@ const LEAVE_WORK_TYPE = '無效中有效'
 /** 平日每天至少要填滿的時數 */
 const DAILY_MIN_HOURS = 8
 
+/** 專案狀態：[顯示文字, 樣式] */
+const PROJECT_STATUS = {
+  active: ['在線', 'pill-active'],
+  paused: ['暫停', 'pill-paused'],
+  done: ['結案', 'pill-done']
+}
+
+/** 專案型態：協助幫忙不設預計總時數與交期，只統計投入工時 */
+const PROJECT_KINDS = { project: '一般專案', assist: '協助幫忙' }
+
 // ---------- timesheet.js ----------
 // ============================================================
 //  工時表產生器（照公司「工時表」格式）
@@ -37,7 +47,8 @@ const DAILY_MIN_HOURS = 8
 //    holidays: [{ day, name }],
 //    people:   [{ id, name, department, username }],
 //    logs:     [{ user_id, work_date, hours, entry_type, leave_type,
-//                 project_id, code, name, work_type, content }]
+//                 project_id, code, name, work_type, task_text, content }]
+//    （task_text：員工自己打的工作名稱，沒有對應專案時才有）
 //  }
 // ============================================================
 
@@ -105,8 +116,8 @@ function buildItems(logs) {
       const it = leave.get(k)
       it.days[day] = num((it.days[day] || 0) + Number(l.hours))
     } else {
-      const k = l.project_id || `${l.code}|${l.name}`
-      if (!work.has(k)) work.set(k, { desc: l.name || '', code: l.code || '', type: l.work_type || '有效', days: {}, first: day })
+      const k = l.project_id || `自填|${(l.task_text || '').trim()}`
+      if (!work.has(k)) work.set(k, { desc: l.name || l.task_text || '', code: l.code || '', type: l.work_type || '有效', days: {}, first: day })
       const it = work.get(k)
       it.days[day] = num((it.days[day] || 0) + Number(l.hours))
       if (day < it.first) it.first = day
@@ -329,7 +340,7 @@ function addDetailSheet(wb, report, peopleLogs, used) {
     const wd = new Date(`${d}T00:00:00Z`).getUTCDay()
     const leave = l.entry_type === 'leave'
     const vals = [d, WEEKDAYS[wd], person.name, leave ? '請假' : '工作', leave ? '' : (l.code || ''),
-      leave ? l.leave_type : (l.name || ''), leave ? LEAVE_WORK_TYPE : (l.work_type || '有效'), num(l.hours), l.content || '']
+      leave ? l.leave_type : (l.name || l.task_text || ''), leave ? LEAVE_WORK_TYPE : (l.work_type || '有效'), num(l.hours), l.content || '']
     vals.forEach((v, i) => {
       const c = ws.getCell(r, i + 1); c.value = v
       style(c, { align: { horizontal: [1, 3, 6, 7].includes(i) ? 'center' : 'left', wrapText: i === 8 } })
@@ -346,9 +357,9 @@ function addDetailSheet(wb, report, peopleLogs, used) {
  * 產生工時表活頁簿
  * @param ExcelJS  ExcelJS 模組
  * @param report   見檔案開頭說明
- * @param options  { userId: 只產生某一人（個人下載用）, summary: 是否加總表, detail: 是否加明細 }
+ * @param options  { userId: 只產生某一人（個人下載用）, summary: 是否加總表, persons: 是否加每人工時表, detail: 是否加明細 }
  */
-function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary = true, detail = true } = {}) {
+function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary = true, persons = true, detail = true } = {}) {
   const wb = new ExcelJS.Workbook()
   wb.creator = '部門工作回報系統'
   wb.created = new Date()
@@ -365,7 +376,7 @@ function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary = true
 
   const used = new Set()
   if (summary && !userId) addSummarySheet(wb, report, peopleLogs, days, used)
-  for (const { person, logs } of peopleLogs) addPersonSheet(wb, report, person, logs, days, used)
+  if (persons) for (const { person, logs } of peopleLogs) addPersonSheet(wb, report, person, logs, days, used)
   if (detail) addDetailSheet(wb, report, peopleLogs, used)
   return wb
 }
@@ -374,6 +385,12 @@ function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary = true
 function timesheetFilename(report, personName = '') {
   const [y, m] = report.month.split('-').map(Number)
   return `工時表_${y}年${m}月${personName ? `_${personName}` : ''}.xlsx`
+}
+
+/** 檔名：工時總表_2026年11月.xlsx（只有總表＋明細） */
+function summaryFilename(report) {
+  const [y, m] = report.month.split('-').map(Number)
+  return `工時總表_${y}年${m}月.xlsx`
 }
 
 /** 一個月的總覽數字（給 Email 內文與後台預覽） */
@@ -393,9 +410,11 @@ function monthSummary(report) {
 // ============================================================
 // Edge Function 主程式：收到資料庫排程送來的資料 → 產生 xlsx → 用 Resend 寄出
 // 需要的 Secrets（Edge Functions → Secrets）：
-//   RESEND_API_KEY  Resend 後台建立的 API key（re_ 開頭）
-//   REPORT_SECRET   執行 automation.sql 最後顯示的那串
-//   REPORT_FROM     （選填）寄件人，例如「工時週報 <report@你的網域>」；沒填就用 Resend 測試寄件地址
+//   REPORT_SECRET   執行 automation.sql 最後顯示的那串（必填）
+//   寄信方式二選一：
+//   MAIL_RELAY_URL  Gmail 寄信用的 Apps Script 網頁應用程式網址（推薦，可寄給任何人）
+//   RESEND_API_KEY  Resend 的 API key（沒驗證網域時只能寄給自己）
+//   REPORT_FROM     （選填，Resend 用）寄件人，例如「工時週報 <report@你的網域>」
 // ============================================================
 
 function toBase64(bytes) {
@@ -447,8 +466,9 @@ Deno.serve(async (req) => {
   if (!secret) return json({ error: 'Edge Function 還沒設定 REPORT_SECRET' }, 500)
   if (req.headers.get('x-report-secret') !== secret) return json({ error: 'REPORT_SECRET 不一致（unauthorized）' }, 401)
 
+  const relayUrl = Deno.env.get('MAIL_RELAY_URL')
   const apiKey = Deno.env.get('RESEND_API_KEY')
-  if (!apiKey) return json({ error: 'Edge Function 還沒設定 RESEND_API_KEY' }, 500)
+  if (!relayUrl && !apiKey) return json({ error: 'Edge Function 還沒設定 MAIL_RELAY_URL（或 RESEND_API_KEY）' }, 500)
 
   let body
   try { body = await req.json() } catch { return json({ error: '資料格式錯誤' }, 400) }
@@ -457,21 +477,44 @@ Deno.serve(async (req) => {
   if (!to.length) return json({ error: '沒有收件人' }, 400)
   if (!reports.length) return json({ error: '沒有報表資料' }, 400)
 
+  // 每個月份：一個總表檔（總表＋全部明細）＋ 每人各一個檔（個人工時表＋個人明細）
   const attachments = []
-  for (const report of reports) {
-    const wb = buildTimesheetWorkbook(ExcelJS, report)
+  const addFile = async (wb, filename) => {
     const buf = await wb.xlsx.writeBuffer()
-    attachments.push({ filename: timesheetFilename(report), content: toBase64(new Uint8Array(buf)) })
+    attachments.push({ filename, content: toBase64(new Uint8Array(buf)) })
+  }
+  for (const report of reports) {
+    await addFile(buildTimesheetWorkbook(ExcelJS, report, { persons: false }), summaryFilename(report))
+    const people = (report.people || []).slice()
+      .sort((a, b) => String(a.username || a.name).localeCompare(String(b.username || b.name)))
+    for (const person of people) {
+      await addFile(buildTimesheetWorkbook(ExcelJS, report, { userId: person.id }), timesheetFilename(report, person.name))
+    }
   }
 
   const latest = reports[reports.length - 1]
   const subject = `${body.test ? '[測試] ' : ''}【工時週報】${monthTitle(latest)}`
   const html = `
     <div style="font-family:-apple-system,'Segoe UI','Microsoft JhengHei',sans-serif;color:#222;line-height:1.6">
-      <p>各位好，附件是部門工時表（每人一張，公司格式），以下是摘要：</p>
+      <p>各位好，附件是部門工時表：一個總表檔，以及每人各一個工時表檔（公司格式）。以下是摘要：</p>
       ${reports.slice().reverse().map(summaryHtml).join('')}
-      <p style="margin-top:22px;color:#888;font-size:12px">此信由部門工作回報系統自動寄出${body.test ? '（管理員手動測試）' : '，每週五 18:30'}。</p>
+      <p style="margin-top:22px;color:#888;font-size:12px">此信由部門工作回報系統自動寄出${body.test ? '（管理員手動測試）' : '，每週五 17:50'}。</p>
     </div>`
+
+  // Gmail（Apps Script）寄信
+  if (relayUrl) {
+    const r = await fetch(relayUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret, to, subject, html, attachments }),
+      redirect: 'follow'
+    })
+    const t = await r.text()
+    let j = null
+    try { j = JSON.parse(t) } catch { /* Apps Script 出錯時會回 HTML */ }
+    if (j && j.ok) return json({ ok: true, via: 'gmail', remaining: j.remaining })
+    return json({ error: (j && j.error) || `Apps Script 回應異常（HTTP ${r.status}）：${t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200)}` }, 502)
+  }
 
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',

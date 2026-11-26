@@ -487,3 +487,30 @@ table.grid tbody tr.clickable:hover { background: var(--surface-2); }
 .hol .grow { flex: 1; min-width: 0; }
 .hol.past { opacity: .5; }
 @media (max-width: 640px) { .settings { gap: 12px; } }
+
+/* ---------- v3：工作事項搜尋框、協助／自填標籤 ---------- */
+.pill-assist { background: var(--ok-soft); color: var(--ok); padding: 1px 7px; font-size: 11px; }
+.pill-free { background: var(--surface-2); color: var(--ink-2); padding: 1px 7px; font-size: 11px; }
+.picker { position: relative; }
+.picker-box { position: relative; }
+.picker-box .input { padding-right: 34px; }
+.picker-box .input.picked { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.picker-clear {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 28px; height: 28px; border: 0; background: none; color: var(--ink-3); cursor: pointer; font-size: 14px;
+}
+.picker-list {
+  position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px);
+  margin: 0; padding: 4px; list-style: none; max-height: 280px; overflow-y: auto;
+  background: var(--surface, var(--bg)); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
+}
+.picker-list li {
+  display: flex; align-items: center; gap: 8px; padding: 10px 10px; border-radius: 7px;
+  cursor: pointer; font-size: 14px; line-height: 1.35;
+}
+.picker-list li:hover, .picker-list li.on { background: var(--accent-soft); }
+.picker-list li .nm { flex: 1; min-width: 0; }
+.picker-list li.free { color: var(--accent); font-weight: 700; }
+.picker-list li.free:not(:first-child) { border-top: 1px dashed var(--line); margin-top: 2px; }
+.assist-note { font-size: 13px; color: var(--ink-3); }

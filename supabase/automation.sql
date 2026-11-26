@@ -166,7 +166,7 @@ returns jsonb language sql stable security definer set search_path = public as $
            (date_trunc('month', p_month) + interval '1 month - 1 day')::date as t
   ),
   l as (
-    select w.user_id, w.work_date, w.hours, w.entry_type, w.leave_type, w.project_id, w.content, w.created_at,
+    select w.user_id, w.work_date, w.hours, w.entry_type, w.leave_type, w.project_id, w.task_text, w.content, w.created_at,
            pr.code, pr.name, pr.work_type
     from public.work_logs w
     left join public.projects pr on pr.id = w.project_id, b
@@ -182,7 +182,7 @@ returns jsonb language sql stable security definer set search_path = public as $
                         where p.is_active or exists (select 1 from l where l.user_id = p.id)), '[]'::jsonb),
     'logs', coalesce((select jsonb_agg(jsonb_build_object(
                         'user_id', user_id, 'work_date', to_char(work_date, 'YYYY-MM-DD'), 'hours', hours,
-                        'entry_type', entry_type, 'leave_type', leave_type, 'project_id', project_id,
+                        'entry_type', entry_type, 'leave_type', leave_type, 'project_id', project_id, 'task_text', task_text,
                         'content', coalesce(content, ''), 'code', code, 'name', name, 'work_type', work_type)
                         order by work_date, created_at) from l), '[]'::jsonb)
   );
@@ -253,12 +253,12 @@ grant execute on function public.send_weekly_report(boolean) to authenticated;
 -- ------------------------------------------------------------
 -- 排程（時間是 UTC：台灣時間 − 8 小時）
 --   每日提醒：週一～五 17:50 → UTC 09:50
---   週報：    週五 18:30     → UTC 10:30
+--   週報：    週五 17:50     → UTC 09:50
 -- 想改時間：改下面的 cron 字串後重跑這一段即可。
 -- ------------------------------------------------------------
 select cron.unschedule(jobid) from cron.job where jobname in ('worklog-daily-reminder', 'worklog-weekly-report');
 select cron.schedule('worklog-daily-reminder', '50 9 * * 1-5',  'select public.send_daily_reminder();');
-select cron.schedule('worklog-weekly-report',  '30 10 * * 5',   'select public.send_weekly_report();');
+select cron.schedule('worklog-weekly-report',  '50 9 * * 5',    'select public.send_weekly_report();');
 
 -- 最後顯示週報密鑰：等一下建立 Edge Function 時，要貼到它的 REPORT_SECRET
 select decrypted_secret as "REPORT_SECRET（複製這串）" from vault.decrypted_secrets where name = 'report_secret';

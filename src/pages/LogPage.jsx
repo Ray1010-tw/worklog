@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
-import { todayStr, weekRange, monthRange, prettyDate, hrs, isOffDay, projectLabel } from '../lib/utils.js'
+import { todayStr, weekRange, monthRange, prettyDate, hrs, isOffDay } from '../lib/utils.js'
 import { LEAVE_TYPES, DAILY_MIN_HOURS } from '../lib/constants.js'
 import { fetchReport, downloadTimesheet, recentMonths } from '../lib/reportData.js'
+import ProjectPicker from '../components/ProjectPicker.jsx'
 
 const blank = (kind = 'work') => ({
-  key: `n${Date.now()}${Math.random()}`, kind, project_id: '', leave_type: '', hours: '', content: ''
+  key: `n${Date.now()}${Math.random()}`, kind, project_id: '', task_text: '', leave_type: '', hours: '', content: ''
 })
 
 /** 這一列有沒有填任何東西 */
-const touched = (r) => r.project_id || r.leave_type || r.hours || r.content.trim()
+const touched = (r) => r.project_id || r.task_text.trim() || r.leave_type || r.hours || r.content.trim()
 
 /** 這一列缺什麼（空陣列＝完整） */
 function missing(r) {
   const m = []
-  if (r.kind === 'work' && !r.project_id) m.push('案號')
+  if (r.kind === 'work' && !r.project_id && !r.task_text.trim()) m.push('工作事項')
   if (r.kind === 'leave' && !r.leave_type) m.push('假別')
   if (!(Number(r.hours) > 0)) m.push('時數')
   if (r.kind === 'work' && !r.content.trim()) m.push('工作內容')
@@ -46,7 +47,7 @@ export default function LogPage({ profile }) {
   useEffect(() => {
     (async () => {
       const [{ data: ps }, { data: hs }] = await Promise.all([
-        supabase.from('projects').select('id, code, name, status').in('status', ['active', 'paused']).order('code', { nullsFirst: false }).order('name'),
+        supabase.from('projects').select('id, code, name, status, kind').in('status', ['active', 'paused']).order('code', { nullsFirst: false }).order('name'),
         supabase.from('holidays').select('day, name')
       ])
       setProjects(ps || [])
@@ -65,7 +66,7 @@ export default function LogPage({ profile }) {
     setLoadingMine(true)
     let q = supabase
       .from('work_logs')
-      .select('*, projects(code, name)')
+      .select('*, projects(code, name, kind)')
       .eq('user_id', profile.id)
       .order('work_date', { ascending: false })
       .order('created_at', { ascending: false })
@@ -122,8 +123,8 @@ export default function LogPage({ profile }) {
     setSaving(true)
     try {
       const payload = used.map((r) => (r.kind === 'leave'
-        ? { entry_type: 'leave', leave_type: r.leave_type, project_id: null, user_id: profile.id, work_date: date, hours: Number(r.hours), content: r.content.trim() }
-        : { entry_type: 'work', leave_type: null, project_id: r.project_id, user_id: profile.id, work_date: date, hours: Number(r.hours), content: r.content.trim() }))
+        ? { entry_type: 'leave', leave_type: r.leave_type, project_id: null, task_text: null, user_id: profile.id, work_date: date, hours: Number(r.hours), content: r.content.trim() }
+        : { entry_type: 'work', leave_type: null, project_id: r.project_id || null, task_text: r.project_id ? null : r.task_text.trim(), user_id: profile.id, work_date: date, hours: Number(r.hours), content: r.content.trim() }))
       const { error } = await supabase.from('work_logs').insert(payload)
       if (error) throw error
       setRows([blank()])
@@ -140,7 +141,7 @@ export default function LogPage({ profile }) {
   async function saveEdit() {
     setEditErr('')
     const e = editing
-    if (e.kind === 'work' && (!e.project_id || !e.content.trim())) { setEditErr('工作紀錄要有案號和工作內容'); return }
+    if (e.kind === 'work' && ((!e.project_id && !e.task_text.trim()) || !e.content.trim())) { setEditErr('工作紀錄要有工作事項和工作內容'); return }
     if (e.kind === 'leave' && !e.leave_type) { setEditErr('請選假別'); return }
     if (!(Number(e.hours) > 0)) { setEditErr('時數要大於 0'); return }
 
@@ -156,8 +157,8 @@ export default function LogPage({ profile }) {
     }
 
     const { error } = await supabase.from('work_logs').update(e.kind === 'leave'
-      ? { entry_type: 'leave', leave_type: e.leave_type, project_id: null, work_date: e.work_date, hours: Number(e.hours), content: e.content.trim() }
-      : { entry_type: 'work', leave_type: null, project_id: e.project_id, work_date: e.work_date, hours: Number(e.hours), content: e.content.trim() }
+      ? { entry_type: 'leave', leave_type: e.leave_type, project_id: null, task_text: null, work_date: e.work_date, hours: Number(e.hours), content: e.content.trim() }
+      : { entry_type: 'work', leave_type: null, project_id: e.project_id || null, task_text: e.project_id ? null : e.task_text.trim(), work_date: e.work_date, hours: Number(e.hours), content: e.content.trim() }
     ).eq('id', e.id)
     if (error) { setEditErr(error.message); return }
     setEditing(null)
@@ -165,7 +166,7 @@ export default function LogPage({ profile }) {
   }
 
   async function removeLog(r) {
-    const what = r.entry_type === 'leave' ? `請假（${r.leave_type}）` : (r.projects?.code || r.projects?.name || '')
+    const what = r.entry_type === 'leave' ? `請假（${r.leave_type}）` : (r.projects?.code || r.projects?.name || r.task_text || '')
     if (!confirm(`確定刪除這筆紀錄？\n${prettyDate(r.work_date)}　${what}　${hrs(r.hours)} 小時`)) return
     const { error } = await supabase.from('work_logs').delete().eq('id', r.id)
     if (error) { setErr(error.message); return }
@@ -204,7 +205,7 @@ export default function LogPage({ profile }) {
           </label>
 
           {projects.length === 0 && (
-            <div className="alert alert-info">目前沒有在建的專案，只能先填請假。工作紀錄要等管理員到「管理後台」建立工程案。</div>
+            <div className="alert alert-info">目前沒有在線的專案，工作事項可以直接打字填寫。</div>
           )}
 
           {rows.map((r) => (
@@ -215,12 +216,7 @@ export default function LogPage({ profile }) {
                   <button type="button" className="leave" aria-pressed={r.kind === 'leave'} onClick={() => setRow(r.key, { kind: 'leave' })}>請假</button>
                 </div>
                 {r.kind === 'work' ? (
-                  <select className="select" aria-label="工程案號" value={r.project_id} onChange={(e) => setRow(r.key, { project_id: e.target.value })}>
-                    <option value="">— 選擇工作事項／案號 —</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>{projectLabel(p)}{p.status === 'paused' ? '（暫停中）' : ''}</option>
-                    ))}
-                  </select>
+                  <ProjectPicker projects={projects} value={r} onChange={(v) => setRow(r.key, v)} />
                 ) : (
                   <select className="select" aria-label="假別" value={r.leave_type} onChange={(e) => setRow(r.key, { leave_type: e.target.value })}>
                     <option value="">— 選擇假別 —</option>
@@ -323,7 +319,9 @@ export default function LogPage({ profile }) {
                         <div className="t">
                           {r.entry_type === 'leave'
                             ? <><span className="pill pill-leave">請假</span>　{r.leave_type}</>
-                            : <>{r.projects?.code && <span className="code-cell">{r.projects.code}</span>}{r.projects?.code ? '　' : ''}{r.projects?.name}</>}
+                            : r.projects
+                              ? <>{r.projects.code && <span className="code-cell">{r.projects.code}</span>}{r.projects.code ? '　' : ''}{r.projects.name}{r.projects.kind === 'assist' && <span className="pill pill-assist" style={{ marginLeft: 6 }}>協助</span>}</>
+                              : <><span className="pill pill-free">自填</span>　{r.task_text}</>}
                         </div>
                         {r.content && <div className="c">{r.content}</div>}
                       </div>
@@ -331,7 +329,7 @@ export default function LogPage({ profile }) {
                       <div style={{ display: 'flex', gap: 6 }}>
                         <button className="btn btn-quiet btn-sm" onClick={() => {
                           setEditErr('')
-                          setEditing({ ...r, kind: r.entry_type === 'leave' ? 'leave' : 'work', project_id: r.project_id || '', leave_type: r.leave_type || '', content: r.content || '' })
+                          setEditing({ ...r, kind: r.entry_type === 'leave' ? 'leave' : 'work', project_id: r.project_id || '', task_text: r.task_text || '', leave_type: r.leave_type || '', content: r.content || '' })
                         }}>修改</button>
                         <button className="btn btn-danger btn-sm" onClick={() => removeLog(r)}>刪除</button>
                       </div>
@@ -382,14 +380,14 @@ export default function LogPage({ profile }) {
             </div>
 
             {editing.kind === 'work' ? (
-              <label className="field">
+              <div className="field">
                 <span>工作事項／案號</span>
-                <select className="select" value={editing.project_id}
-                        onChange={(e) => setEditing({ ...editing, project_id: e.target.value })}>
-                  <option value="">— 選擇 —</option>
-                  {projects.map((p) => <option key={p.id} value={p.id}>{projectLabel(p)}</option>)}
-                </select>
-              </label>
+                <ProjectPicker
+                  projects={editing.project_id && editing.projects && !projects.some((p) => p.id === editing.project_id)
+                    ? [...projects, { id: editing.project_id, ...editing.projects, status: 'done' }]
+                    : projects}
+                  value={editing} onChange={(v) => setEditing({ ...editing, ...v })} />
+              </div>
             ) : (
               <label className="field">
                 <span>假別</span>

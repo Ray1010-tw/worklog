@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
 import { fetchAll } from '../lib/reportData.js'
 import { hrs, pct, pctLevel, daysLeft, prettyDate, downloadCsv } from '../lib/utils.js'
-
-const STATUS = { active: ['在建', 'pill-active'], paused: ['暫停', 'pill-paused'], done: ['結案', 'pill-done'] }
+import { PROJECT_STATUS as STATUS } from '../lib/constants.js'
 
 export default function ProjectDetail({ projectId, profile, onBack }) {
   const [project, setProject] = useState(null)
@@ -30,9 +29,10 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
   }, [projectId])
 
   const used = useMemo(() => logs.reduce((s, r) => s + Number(r.hours), 0), [logs])
-  const p = project ? pct(used, project.estimated_hours) : null
+  const assist = project?.kind === 'assist'
+  const p = project && !assist ? pct(used, project.estimated_hours) : null
   const lvl = pctLevel(p)
-  const d = project ? daysLeft(project.due_date) : null
+  const d = project && !assist ? daysLeft(project.due_date) : null
 
   // 每人投入
   const perPerson = useMemo(() => {
@@ -70,7 +70,7 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
         <div className="detail-head">
           <div style={{ flex: 1, minWidth: 220 }}>
             {project.code && <div className="code-cell" style={{ fontSize: 15 }}>{project.code}</div>}
-            <h2>{project.name}</h2>
+            <h2>{project.name}{assist && <span className="pill pill-assist" style={{ marginLeft: 8, verticalAlign: 'middle' }}>協助幫忙</span>}</h2>
           </div>
           <span className={`pill ${STATUS[project.status][1]}`}>{STATUS[project.status][0]}</span>
         </div>
@@ -94,6 +94,9 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
 
         {project.note && <p className="muted" style={{ marginTop: 12, marginBottom: 0 }}>備註：{project.note}</p>}
 
+        {assist ? (
+          <p className="assist-note" style={{ marginTop: 16, marginBottom: 0 }}>協助幫忙專案：不設預計總時數與交期，只統計大家投入的工時。</p>
+        ) : (
         <div style={{ marginTop: 18 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
             <span className="eyebrow">工時進度</span>
@@ -101,17 +104,18 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
           </div>
           <div className={`bar bar-lg ${lvl}`}><i style={{ width: `${Math.min(100, p ?? 0)}%` }} /></div>
         </div>
+        )}
       </div>
 
       <div className="kpis">
-        <div className="kpi"><div className="label">預計總時數</div><div className="value">{hrs(project.estimated_hours)}<small>h</small></div></div>
+        {!assist && <div className="kpi"><div className="label">預計總時數</div><div className="value">{hrs(project.estimated_hours)}<small>h</small></div></div>}
         <div className="kpi hi"><div className="label">累計已投入</div><div className="value">{hrs(used)}<small>h</small></div></div>
-        <div className="kpi">
+        {!assist && <div className="kpi">
           <div className="label">{remaining >= 0 ? '剩餘可用' : '已超支'}</div>
           <div className="value" style={{ color: remaining < 0 ? 'var(--danger)' : undefined }}>
             {hrs(Math.abs(remaining))}<small>h</small>
           </div>
-        </div>
+        </div>}
         <div className="kpi"><div className="label">投入人數</div><div className="value">{perPerson.length}</div></div>
         <div className="kpi"><div className="label">紀錄筆數</div><div className="value">{logs.length}</div></div>
       </div>

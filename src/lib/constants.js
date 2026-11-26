@@ -14,3 +14,13 @@ export const LEAVE_WORK_TYPE = '無效中有效'
 
 /** 平日每天至少要填滿的時數 */
 export const DAILY_MIN_HOURS = 8
+
+/** 專案狀態：[顯示文字, 樣式] */
+export const PROJECT_STATUS = {
+  active: ['在線', 'pill-active'],
+  paused: ['暫停', 'pill-paused'],
+  done: ['結案', 'pill-done']
+}
+
+/** 專案型態：協助幫忙不設預計總時數與交期，只統計投入工時 */
+export const PROJECT_KINDS = { project: '一般專案', assist: '協助幫忙' }

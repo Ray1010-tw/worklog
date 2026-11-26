@@ -45,7 +45,7 @@ export async function fetchReport(month, { asOf = null, userId = null } = {}) {
     fetchAll(() => {
       let q = supabase
         .from('work_logs')
-        .select('user_id, work_date, hours, entry_type, leave_type, project_id, content, created_at, projects(code, name, work_type)')
+        .select('user_id, work_date, hours, entry_type, leave_type, project_id, task_text, content, created_at, projects(code, name, work_type)')
         .gte('work_date', from).lte('work_date', to)
         .order('work_date').order('created_at')
       if (userId) q = q.eq('user_id', userId)
@@ -63,6 +63,7 @@ export async function fetchReport(month, { asOf = null, userId = null } = {}) {
     entry_type: l.entry_type || 'work',
     leave_type: l.leave_type,
     project_id: l.project_id,
+    task_text: l.task_text || null,
     content: l.content || '',
     code: l.projects?.code ?? null,
     name: l.projects?.name ?? null,

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
 import { hrs, todayStr, prettyDate, isOffDay } from '../lib/utils.js'
-import { WORK_TYPES, DAILY_MIN_HOURS } from '../lib/constants.js'
+import { WORK_TYPES, DAILY_MIN_HOURS, PROJECT_KINDS } from '../lib/constants.js'
 import { fetchAll, fetchReport, downloadTimesheet, recentMonths, monthBounds } from '../lib/reportData.js'
 import { monthSummary } from '../lib/timesheet.js'
 
@@ -48,7 +48,7 @@ async function waitHttpResult(id) {
    專案管理
    ============================================================ */
 const emptyForm = {
-  code: '', name: '', estimated_hours: '', due_date: '', owner_id: '',
+  kind: 'project', code: '', name: '', estimated_hours: '', due_date: '', owner_id: '',
   customer: '', machine_model: '', status: 'active', work_type: '有效', note: ''
 }
 
@@ -89,11 +89,13 @@ function ProjectsTab({ profile }) {
     setErr(''); setMsg(''); setBusy(true)
     try {
       if (!form.name.trim()) throw new Error('請填工作事項名稱')
+      const assist = form.kind === 'assist'
       const payload = {
+        kind: form.kind,
         code: form.code.trim() || null,
         name: form.name.trim(),
-        estimated_hours: Number(form.estimated_hours || 0),
-        due_date: form.due_date || null,
+        estimated_hours: assist ? 0 : Number(form.estimated_hours || 0),
+        due_date: assist ? null : form.due_date || null,
         owner_id: form.owner_id || null,
         customer: form.customer.trim() || null,
         machine_model: form.machine_model.trim() || null,
@@ -122,7 +124,7 @@ function ProjectsTab({ profile }) {
   function startEdit(p) {
     setEditId(p.id)
     setForm({
-      code: p.code ?? '', name: p.name, estimated_hours: String(p.estimated_hours ?? ''),
+      kind: p.kind || 'project', code: p.code ?? '', name: p.name, estimated_hours: String(p.estimated_hours ?? ''),
       due_date: p.due_date ?? '', owner_id: p.owner_id ?? '', customer: p.customer ?? '',
       machine_model: p.machine_model ?? '', status: p.status, work_type: p.work_type || '有效', note: p.note ?? ''
     })
@@ -148,7 +150,7 @@ function ProjectsTab({ profile }) {
   const statusSelect = (p, small) => (
     <select className="select" style={{ width: 'auto', padding: small ? '4px 7px' : '6px 8px', fontSize: 13 }}
             value={p.status} onChange={(e) => quickStatus(p, e.target.value)} aria-label="狀態">
-      <option value="active">在建</option>
+      <option value="active">在線</option>
       <option value="paused">暫停</option>
       <option value="done">結案</option>
     </select>
@@ -164,6 +166,15 @@ function ProjectsTab({ profile }) {
         {msg && <div className="alert alert-ok">{msg}</div>}
 
         <form onSubmit={submit}>
+          <div className="field">
+            <span>專案型態</span>
+            <div className="seg" role="group" aria-label="專案型態">
+              {Object.entries(PROJECT_KINDS).map(([k, t]) => (
+                <button type="button" key={k} aria-pressed={form.kind === k} onClick={() => setForm({ ...form, kind: k })}>{t}</button>
+              ))}
+            </div>
+            {form.kind === 'assist' && <small className="field-hint">協助幫忙：不用設定預計總時數和交期，只統計大家投入的工時。</small>}
+          </div>
           <label className="field">
             <span>工程案號</span>
             <input className="input mono" value={form.code} onChange={set('code')} placeholder="FU26-0316（內部工作可留空）" />
@@ -173,7 +184,7 @@ function ProjectsTab({ profile }) {
             <span>工作事項名稱 *</span>
             <input className="input" value={form.name} onChange={set('name')} placeholder="美國源杰 UL 文件製作" />
           </label>
-          <div className="row">
+          {form.kind !== 'assist' && <div className="row">
             <label className="field" style={{ flex: 1 }}>
               <span>預計完成總時數</span>
               <input className="input mono" type="number" min="0" step="1" value={form.estimated_hours}
@@ -183,7 +194,7 @@ function ProjectsTab({ profile }) {
               <span>交期</span>
               <input className="input" type="date" value={form.due_date} onChange={set('due_date')} />
             </label>
-          </div>
+          </div>}
           <div className="row">
             <label className="field" style={{ flex: 1 }}>
               <span>負責人</span>
@@ -212,7 +223,7 @@ function ProjectsTab({ profile }) {
           <label className="field">
             <span>狀態</span>
             <select className="select" value={form.status} onChange={set('status')}>
-              <option value="active">在建</option>
+              <option value="active">在線</option>
               <option value="paused">暫停</option>
               <option value="done">結案</option>
             </select>
@@ -256,13 +267,13 @@ function ProjectsTab({ profile }) {
                   <div className="card-top">
                     <div style={{ minWidth: 0 }}>
                       {p.code && <div className="code-cell">{p.code}</div>}
-                      <div className="card-title">{p.name}</div>
+                      <div className="card-title">{p.name}{p.kind === 'assist' && <span className="pill pill-assist" style={{ marginLeft: 6 }}>協助</span>}</div>
                       <div className="card-sub">{[p.work_type, p.customer, p.machine_model].filter(Boolean).join('・')}</div>
                     </div>
                     {statusSelect(p)}
                   </div>
                   <div className="card-foot">
-                    <span className="mono"><strong>{hrs(p.used_hours)}</strong><span className="muted"> / {hrs(p.estimated_hours)} h</span></span>
+                    <span className="mono"><strong>{hrs(p.used_hours)}</strong><span className="muted">{p.kind === 'assist' ? ' h' : ` / ${hrs(p.estimated_hours)} h`}</span></span>
                     <span className="muted">{p.owner?.name ?? '未指派'}</span>
                     <span className="muted mono">{p.due_date ?? '無交期'}</span>
                   </div>
@@ -287,12 +298,12 @@ function ProjectsTab({ profile }) {
                     <tr key={p.id}>
                       <td>
                         {p.code && <div className="code-cell">{p.code}</div>}
-                        <div style={{ fontWeight: 700 }}>{p.name}</div>
+                        <div style={{ fontWeight: 700 }}>{p.name}{p.kind === 'assist' && <span className="pill pill-assist" style={{ marginLeft: 6 }}>協助</span>}</div>
                         {(p.customer || p.machine_model) && <div className="muted">{[p.customer, p.machine_model].filter(Boolean).join('・')}</div>}
                       </td>
                       <td className="muted" style={{ whiteSpace: 'nowrap' }}>{p.work_type}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>{p.owner?.name ?? <span className="muted">—</span>}</td>
-                      <td className="num"><strong>{hrs(p.used_hours)}</strong><span className="muted"> / {hrs(p.estimated_hours)}</span></td>
+                      <td className="num"><strong>{hrs(p.used_hours)}</strong><span className="muted">{p.kind === 'assist' ? '' : ` / ${hrs(p.estimated_hours)}`}</span></td>
                       <td className="num mono" style={{ whiteSpace: 'nowrap' }}>{p.due_date ?? '—'}</td>
                       <td>{statusSelect(p, true)}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
@@ -486,6 +497,7 @@ function ReportsTab() {
     if (!data?.sent) { setErr(`沒有寄出：${data?.reason}`); setBusy(''); return }
     setMsg(`已送出寄信請求（收件：${data.recipients}），等待寄信服務回應…`)
     const r = await waitHttpResult(data.request_id)
+    if (r.error || !(r.timeout || (r.status_code >= 200 && r.status_code < 300))) setMsg('')
     if (r.error) setErr(r.error)
     else if (r.timeout) setMsg('寄信服務還在處理，請 1～2 分鐘後檢查信箱。沒收到的話到 Supabase → Edge Functions → weekly-report → Logs 查看。')
     else if (r.status_code >= 200 && r.status_code < 300) setMsg(`寄出成功 ✓ 請到 ${data.recipients} 收信。`)
@@ -514,7 +526,7 @@ function ReportsTab() {
       {msg && <div className="alert alert-ok">{msg}</div>}
 
       <p className="muted" style={{ marginTop: 0 }}>
-        檔案裡有：總表（每人合計與平日未滿 {DAILY_MIN_HOURS} 小時的日期）、每人一張公司格式工時表、全部的工作明細。
+        這裡下載的是一個檔：總表（每人合計與平日未滿 {DAILY_MIN_HOURS} 小時的日期）、每人一張公司格式工時表、全部的工作明細。
         日期欄依月份自動產生（1 號到月底），週末與假日灰底。
       </p>
 
@@ -555,7 +567,7 @@ function ReportsTab() {
       )}
 
       <div className="dl-row">
-        <span className="muted">每週五 18:30 自動寄出本月（累計至當天）的工時表；每月第一個週五會再附上個月的完整版。</span>
+        <span className="muted">每週五 17:50 自動寄出：總表一個檔、每人各一個檔（本月累計至當天）；每月第一個週五會再附上個月的完整版。</span>
         <button className="btn btn-quiet btn-sm" onClick={sendNow} disabled={!!busy}>
           {busy === 'mail' ? '寄送中…' : '立即寄一份測試'}
         </button>
@@ -644,6 +656,7 @@ function SettingsTab() {
     if (!data?.sent) { setErr(`沒有送出：${data?.reason}`); setBusy(''); return }
     setMsg('已送出，等待 LINE 回應…')
     const r = await waitHttpResult(data.request_id)
+    if (r.error || !(r.timeout || r.status_code === 200)) setMsg('')
     if (r.error) setErr(r.error)
     else if (r.timeout) setMsg('LINE 還沒回應，請看一下群組有沒有收到。')
     else if (r.status_code === 200) setMsg('LINE 群組應該已經收到測試訊息 ✓')
@@ -696,7 +709,7 @@ function SettingsTab() {
             <Check ok={status.line_token}>LINE Channel access token 已存入 Vault</Check>
             <Check ok={status.report_secret}>週報密鑰已建立（Edge Function 的 REPORT_SECRET 要填同一串）</Check>
             <Check ok={!!job('worklog-daily-reminder')}>每日提醒排程：平日 17:50 {job('worklog-daily-reminder') && <span className="muted">（{job('worklog-daily-reminder').schedule} UTC）</span>}</Check>
-            <Check ok={!!job('worklog-weekly-report')}>週報排程：週五 18:30 {job('worklog-weekly-report') && <span className="muted">（{job('worklog-weekly-report').schedule} UTC）</span>}</Check>
+            <Check ok={!!job('worklog-weekly-report')}>週報排程：週五 17:50 {job('worklog-weekly-report') && <span className="muted">（{job('worklog-weekly-report').schedule} UTC）</span>}</Check>
           </ul>
         )}
       </div>
@@ -749,7 +762,7 @@ function SettingsTab() {
 
       {/* Email 週報 */}
       <div className="panel pad">
-        <div className="eyebrow">每週五 18:30</div>
+        <div className="eyebrow">每週五 17:50</div>
         <h3 className="h-sec">Email 週報</h3>
         <label className="switch-row">
           <input type="checkbox" checked={!!s.report_enabled} onChange={set('report_enabled')} />
@@ -758,7 +771,7 @@ function SettingsTab() {
         <label className="field">
           <span>收件信箱（多個用逗號分隔）</span>
           <input className="input" value={s.report_emails || ''} onChange={set('report_emails')} placeholder="you@gmail.com" />
-          <small className="field-hint">用 Resend 免費寄件地址時，只能寄到你註冊 Resend 的那個信箱。</small>
+          <small className="field-hint">用 Gmail（Apps Script）寄送，每天上限約 100 位收件人。</small>
         </label>
         <label className="field">
           <span>Edge Function 網址</span>

@@ -14,7 +14,8 @@
 //    holidays: [{ day, name }],
 //    people:   [{ id, name, department, username }],
 //    logs:     [{ user_id, work_date, hours, entry_type, leave_type,
-//                 project_id, code, name, work_type, content }]
+//                 project_id, code, name, work_type, task_text, content }]
+//    （task_text：員工自己打的工作名稱，沒有對應專案時才有）
 //  }
 // ============================================================
 import { LEAVE_TYPES, LEAVE_WORK_TYPE, DAILY_MIN_HOURS } from './constants.js'
@@ -82,8 +83,8 @@ function buildItems(logs) {
       const it = leave.get(k)
       it.days[day] = num((it.days[day] || 0) + Number(l.hours))
     } else {
-      const k = l.project_id || `${l.code}|${l.name}`
-      if (!work.has(k)) work.set(k, { desc: l.name || '', code: l.code || '', type: l.work_type || '有效', days: {}, first: day })
+      const k = l.project_id || `自填|${(l.task_text || '').trim()}`
+      if (!work.has(k)) work.set(k, { desc: l.name || l.task_text || '', code: l.code || '', type: l.work_type || '有效', days: {}, first: day })
       const it = work.get(k)
       it.days[day] = num((it.days[day] || 0) + Number(l.hours))
       if (day < it.first) it.first = day
@@ -306,7 +307,7 @@ function addDetailSheet(wb, report, peopleLogs, used) {
     const wd = new Date(`${d}T00:00:00Z`).getUTCDay()
     const leave = l.entry_type === 'leave'
     const vals = [d, WEEKDAYS[wd], person.name, leave ? '請假' : '工作', leave ? '' : (l.code || ''),
-      leave ? l.leave_type : (l.name || ''), leave ? LEAVE_WORK_TYPE : (l.work_type || '有效'), num(l.hours), l.content || '']
+      leave ? l.leave_type : (l.name || l.task_text || ''), leave ? LEAVE_WORK_TYPE : (l.work_type || '有效'), num(l.hours), l.content || '']
     vals.forEach((v, i) => {
       const c = ws.getCell(r, i + 1); c.value = v
       style(c, { align: { horizontal: [1, 3, 6, 7].includes(i) ? 'center' : 'left', wrapText: i === 8 } })
@@ -323,9 +324,9 @@ function addDetailSheet(wb, report, peopleLogs, used) {
  * 產生工時表活頁簿
  * @param ExcelJS  ExcelJS 模組
  * @param report   見檔案開頭說明
- * @param options  { userId: 只產生某一人（個人下載用）, summary: 是否加總表, detail: 是否加明細 }
+ * @param options  { userId: 只產生某一人（個人下載用）, summary: 是否加總表, persons: 是否加每人工時表, detail: 是否加明細 }
  */
-export function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary = true, detail = true } = {}) {
+export function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary = true, persons = true, detail = true } = {}) {
   const wb = new ExcelJS.Workbook()
   wb.creator = '部門工作回報系統'
   wb.created = new Date()
@@ -342,7 +343,7 @@ export function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary
 
   const used = new Set()
   if (summary && !userId) addSummarySheet(wb, report, peopleLogs, days, used)
-  for (const { person, logs } of peopleLogs) addPersonSheet(wb, report, person, logs, days, used)
+  if (persons) for (const { person, logs } of peopleLogs) addPersonSheet(wb, report, person, logs, days, used)
   if (detail) addDetailSheet(wb, report, peopleLogs, used)
   return wb
 }
@@ -351,6 +352,12 @@ export function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary
 export function timesheetFilename(report, personName = '') {
   const [y, m] = report.month.split('-').map(Number)
   return `工時表_${y}年${m}月${personName ? `_${personName}` : ''}.xlsx`
+}
+
+/** 檔名：工時總表_2026年11月.xlsx（只有總表＋明細） */
+export function summaryFilename(report) {
+  const [y, m] = report.month.split('-').map(Number)
+  return `工時總表_${y}年${m}月.xlsx`
 }
 
 /** 一個月的總覽數字（給 Email 內文與後台預覽） */
