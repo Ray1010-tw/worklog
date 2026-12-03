@@ -75,6 +75,7 @@ export async function fetchReport(month, { asOf = null, userId = null } = {}) {
     .filter((p) => p.is_active || flat.some((l) => l.user_id === p.id))
     .filter((p) => !userId || p.id === userId)
     .map(({ id, name, department, username }) => ({ id, name, department, username }))
+    .sort((a, b) => String(a.username || a.name).localeCompare(String(b.username || b.name)))
 
   return { month, as_of: asOf, holidays: holRes.data || [], people, logs: flat }
 }

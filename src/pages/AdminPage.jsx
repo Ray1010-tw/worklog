@@ -49,7 +49,7 @@ async function waitHttpResult(id) {
    ============================================================ */
 const emptyForm = {
   kind: 'project', code: '', name: '', estimated_hours: '', due_date: '', owner_id: '',
-  customer: '', machine_model: '', status: 'active', work_type: '有效', note: ''
+  customer: '', machine_model: '', status: 'active', work_type: '有效', note: '', closed_at: ''
 }
 
 function ProjectsTab({ profile }) {
@@ -101,7 +101,8 @@ function ProjectsTab({ profile }) {
         machine_model: form.machine_model.trim() || null,
         status: form.status,
         work_type: form.work_type,
-        note: form.note.trim() || null
+        note: form.note.trim() || null,
+        closed_at: form.status === 'done' ? form.closed_at || null : null
       }
       if (editId) {
         const { error } = await supabase.from('projects').update(payload).eq('id', editId)
@@ -126,7 +127,7 @@ function ProjectsTab({ profile }) {
     setForm({
       kind: p.kind || 'project', code: p.code ?? '', name: p.name, estimated_hours: String(p.estimated_hours ?? ''),
       due_date: p.due_date ?? '', owner_id: p.owner_id ?? '', customer: p.customer ?? '',
-      machine_model: p.machine_model ?? '', status: p.status, work_type: p.work_type || '有效', note: p.note ?? ''
+      machine_model: p.machine_model ?? '', status: p.status, work_type: p.work_type || '有效', note: p.note ?? '', closed_at: p.closed_at ?? ''
     })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -228,6 +229,13 @@ function ProjectsTab({ profile }) {
               <option value="done">結案</option>
             </select>
           </label>
+          {form.status === 'done' && (
+            <label className="field">
+              <span>結案日期</span>
+              <input className="input" type="date" value={form.closed_at} onChange={set('closed_at')} />
+              <small className="field-hint">留空會自動記成今天。用來計算結案效率與交期達成。</small>
+            </label>
+          )}
           <label className="field">
             <span>備註</span>
             <textarea className="textarea" value={form.note} onChange={set('note')} />
@@ -483,6 +491,7 @@ function ReportsTab() {
   }, [month])
 
   const summary = useMemo(() => (report ? monthSummary(report) : []), [report])
+  const [who, setWho] = useState(null)
 
   async function download() {
     setBusy('dl'); setErr('')
@@ -534,7 +543,7 @@ function ReportsTab() {
         <>
           <div className="cards only-sm">
             {summary.map((s) => (
-              <article className="card" key={s.name}>
+              <article className="card tap" key={s.id} onClick={() => setWho(s.id)}>
                 <div className="card-top">
                   <div className="card-title">{s.name}</div>
                   <span className="mono" style={{ fontWeight: 600 }}>{hrs(s.total)} h</span>
@@ -551,7 +560,7 @@ function ReportsTab() {
               <thead><tr><th>姓名</th><th className="num">合計</th><th className="num">其中請假</th><th>平日未滿 {DAILY_MIN_HOURS} 小時的日期</th></tr></thead>
               <tbody>
                 {summary.map((s) => (
-                  <tr key={s.name}>
+                  <tr key={s.id} className="clickable" onClick={() => setWho(s.id)} title="點一下看工作紀錄">
                     <td style={{ fontWeight: 700 }}>{s.name}</td>
                     <td className="num"><strong>{hrs(s.total)}</strong></td>
                     <td className="num">{s.leave ? hrs(s.leave) : <span className="muted">—</span>}</td>
@@ -566,11 +575,100 @@ function ReportsTab() {
         </>
       )}
 
+      {!loading && summary.length > 0 && <p className="muted" style={{ marginTop: 8 }}>點人名可以看他這個月寫的每一筆工作紀錄。</p>}
+      {who && report && <PersonLogs report={report} personId={who} onClose={() => setWho(null)} />}
+
       <div className="dl-row">
         <span className="muted">每週五 17:50 自動寄出：總表一個檔、每人各一個檔（本月累計至當天）；每月第一個週五會再附上個月的完整版。</span>
         <button className="btn btn-quiet btn-sm" onClick={sendNow} disabled={!!busy}>
           {busy === 'mail' ? '寄送中…' : '立即寄一份測試'}
         </button>
+      </div>
+    </div>
+  )
+}
+
+/* 某個人某個月的工作紀錄（工時報表點人名時打開） */
+function PersonLogs({ report, personId, onClose }) {
+  const person = report.people.find((p) => p.id === personId)
+  const today = todayStr()
+  const asOf = report.as_of || today
+  const hol = useMemo(() => new Map((report.holidays || []).map((h) => [String(h.day).slice(0, 10), h.name])), [report])
+  const logs = useMemo(() => report.logs.filter((l) => l.user_id === personId), [report, personId])
+  const byDay = useMemo(() => {
+    const m = new Map()
+    for (const l of logs) {
+      const d = String(l.work_date).slice(0, 10)
+      if (!m.has(d)) m.set(d, [])
+      m.get(d).push(l)
+    }
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+  }, [logs])
+  const s = useMemo(() => monthSummary({ ...report, people: [person] })[0], [report, person])
+  const [y, mo] = report.month.split('-').map(Number)
+
+  useEffect(() => {
+    const esc = (e) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', esc)
+    document.body.style.overflow = 'hidden'
+    return () => { window.removeEventListener('keydown', esc); document.body.style.overflow = '' }
+  }, [onClose])
+
+  return (
+    <div className="modal-wrap" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <div className="eyebrow">{y} 年 {mo} 月・{logs.length} 筆紀錄</div>
+            <h3 className="h-sec" style={{ marginBottom: 0 }}>
+              {person?.name}
+              <span className="muted" style={{ fontWeight: 400, marginLeft: 8 }}>
+                合計 <strong className="mono" style={{ color: 'var(--accent)' }}>{hrs(s.total)}</strong> h
+                {s.leave ? `・請假 ${hrs(s.leave)} h` : ''}
+              </span>
+            </h3>
+          </div>
+          <button className="btn btn-quiet btn-sm" onClick={onClose}>關閉</button>
+        </div>
+
+        {s.short.length > 0 && (
+          <div className="alert alert-error" style={{ marginBottom: 12 }}>平日未滿 {DAILY_MIN_HOURS} 小時：{s.short.join('、')}</div>
+        )}
+
+        {byDay.length === 0 ? <div className="empty"><span className="big">🗒️</span>這個月還沒有紀錄</div> : (
+          <div className="mine">
+            {byDay.map(([day, list]) => {
+              const dt = list.reduce((a, l) => a + Number(l.hours), 0)
+              const short = !isOffDay(day, hol) && day <= asOf && dt < DAILY_MIN_HOURS
+              return (
+                <div key={day}>
+                  <div className="mine-day">
+                    <span>
+                      {prettyDate(day)}{hol.get(day) ? `　${hol.get(day)}` : ''}
+                      {short && <span className="pill pill-over" style={{ marginLeft: 8 }}>未滿 {DAILY_MIN_HOURS} 小時</span>}
+                    </span>
+                    <span className="mono">{hrs(dt)} h</span>
+                  </div>
+                  {list.map((l, i) => (
+                    <div className="mine-item" key={i}>
+                      <div className="g">
+                        <div className="t">
+                          {l.entry_type === 'leave'
+                            ? <><span className="pill pill-leave">請假</span>　{l.leave_type}</>
+                            : l.project_id
+                              ? <>{l.code && <span className="code-cell">{l.code}</span>}{l.code ? '　' : ''}{l.name}</>
+                              : <><span className="pill pill-free">自填</span>　{l.task_text}</>}
+                        </div>
+                        {l.content && <div className="c">{l.content}</div>}
+                      </div>
+                      <div className="h">{hrs(l.hours)} h</div>
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
     </div>
   )

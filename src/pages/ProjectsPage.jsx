@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
-import { hrs, pct, pctLevel, daysLeft, downloadCsv } from '../lib/utils.js'
+import { hrs, pct, pctLevel, daysLeft, downloadCsv, projectEfficiency, effLevel } from '../lib/utils.js'
 import { PROJECT_STATUS as STATUS } from '../lib/constants.js'
 
 export default function ProjectsPage({ onOpen }) {
@@ -40,14 +40,18 @@ export default function ProjectsPage({ onOpen }) {
       list = list.filter((r) =>
         [r.code, r.name, r.customer, r.machine_model].filter(Boolean).join(' ').toLowerCase().includes(k))
     }
-    const withPct = list.map((r) => r.kind === 'assist'
-      ? { ...r, p: null, d: null }
-      : { ...r, p: pct(r.used_hours, r.estimated_hours), d: daysLeft(r.due_date) })
+    const withPct = list.map((r) => {
+      const e = r.status === 'done' ? projectEfficiency(r) : null
+      return r.kind === 'assist'
+        ? { ...r, p: null, d: null, e }
+        : { ...r, p: pct(r.used_hours, r.estimated_hours), d: r.status === 'done' ? null : daysLeft(r.due_date), e }
+    })
     const s = {
       due: (a, b) => (a.d ?? 99999) - (b.d ?? 99999),
       pct: (a, b) => (b.p ?? -1) - (a.p ?? -1),
       code: (a, b) => String(a.code || '\uffff').localeCompare(String(b.code || '\uffff')),
-      hours: (a, b) => Number(b.used_hours) - Number(a.used_hours)
+      hours: (a, b) => Number(b.used_hours) - Number(a.used_hours),
+      eff: (a, b) => (b.e?.eff ?? -1) - (a.e?.eff ?? -1)
     }[sort]
     return withPct.sort(s)
   }, [rows, status, owner, q, sort])
@@ -60,17 +64,61 @@ export default function ProjectsPage({ onOpen }) {
     late: shown.filter((r) => r.d != null && r.d < 0 && r.status === 'active').length
   }), [shown])
 
+  // 結案專案的整體效率
+  const doneSum = useMemo(() => {
+    const done = shown.filter((r) => r.status === 'done' && r.kind !== 'assist')
+    const withEff = done.filter((r) => r.e?.eff != null)
+    const est = withEff.reduce((s, r) => s + Number(r.estimated_hours), 0)
+    const used = withEff.reduce((s, r) => s + Number(r.used_hours), 0)
+    const withDue = done.filter((r) => r.e?.late != null)
+    return {
+      count: done.length, effCount: withEff.length, est, used,
+      eff: used > 0 ? (est / used) * 100 : null,
+      onTime: withDue.filter((r) => r.e.late <= 0).length, dueCount: withDue.length
+    }
+  }, [shown])
+
   // 非預設的篩選條件數量，給手機版的「篩選」鈕顯示
   const activeFilters = (status !== 'active' ? 1 : 0) + (owner ? 1 : 0) + (sort !== 'due' ? 1 : 0)
 
   function exportCsv() {
-    const head = ['案號', '專案名稱', '型態', '負責人', '客戶', '機台型號', '預計時數', '累計工時', '進度%', '交期', '剩餘天數', '狀態']
+    const head = ['案號', '專案名稱', '型態', '負責人', '客戶', '機台型號', '預計時數', '累計工時', '進度%', '交期', '剩餘天數', '狀態', '結案日', '工時效率%', '交期差（天，負＝提前）']
     const body = shown.map((r) => [
       r.code ?? '', r.name, r.kind === 'assist' ? '協助幫忙' : '一般專案', r.owner?.name ?? '', r.customer ?? '', r.machine_model ?? '',
       hrs(r.estimated_hours), hrs(r.used_hours),
-      r.p == null ? '' : r.p.toFixed(1), r.due_date ?? '', r.d ?? '', STATUS[r.status][0]
+      r.p == null ? '' : r.p.toFixed(1), r.due_date ?? '', r.d ?? '', STATUS[r.status][0],
+      r.closed_at ?? '', r.e?.eff == null ? '' : r.e.eff.toFixed(1), r.e?.late ?? ''
     ])
     downloadCsv(`專案進度_${new Date().toISOString().slice(0, 10)}.csv`, [head, ...body])
+  }
+
+  function lateText(r) {
+    const l = r.e?.late
+    if (l == null) return null
+    if (l === 0) return <span className="pct normal">準時</span>
+    return <span className={l < 0 ? 'pct normal' : 'pct over'}>{l < 0 ? `提前 ${-l} 天` : `延遲 ${l} 天`}</span>
+  }
+
+  function effBlock(r, size = 15) {
+    const e = r.e
+    const lvl = effLevel(e?.eff)
+    return (
+      <div>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+          <span className="muted" style={{ fontSize: 12 }}>結案效率</span>
+          <span className={`pct ${lvl}`} style={{ fontSize: size }}>{e?.eff == null ? '—' : `${e.eff.toFixed(0)}%`}</span>
+          {e?.saved != null && Number(r.used_hours) > 0 && (
+            <span className={e.saved >= 0 ? 'pct normal' : 'pct over'} style={{ fontSize: 12 }}>
+              {e.saved >= 0 ? `省 ${hrs(e.saved)} h` : `超支 ${hrs(-e.saved)} h`}
+            </span>
+          )}
+        </div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+          {e?.eff == null ? (Number(r.estimated_hours) > 0 ? '沒有工時紀錄' : '沒有設定預計時數') : `預計 ${hrs(r.estimated_hours)} h ÷ 實際 ${hrs(r.used_hours)} h`}
+          {e?.days != null && `・工期 ${e.days} 天`}
+        </div>
+      </div>
+    )
   }
 
   function dueText(r) {
@@ -106,6 +154,7 @@ export default function ProjectsPage({ onOpen }) {
           <option value="pct">進度最高</option>
           <option value="hours">投入工時最多</option>
           <option value="code">案號</option>
+          <option value="eff">結案效率最高</option>
         </select>
       </label>
     </div>
@@ -157,6 +206,21 @@ export default function ProjectsPage({ onOpen }) {
         <div className="hide-sm" style={{ marginTop: 12 }}>{filterFields}</div>
       </div>
 
+      {doneSum.count > 0 && (
+        <div className="panel pad eff-sum" style={{ marginBottom: 14 }}>
+          <div>
+            <span className="eyebrow">結案專案整體工時效率</span>
+            <b className={`pct ${effLevel(doneSum.eff)}`}>{doneSum.eff == null ? '—' : `${doneSum.eff.toFixed(0)}%`}</b>
+            <span className="muted">預計 {hrs(doneSum.est)} h ÷ 實際 {hrs(doneSum.used)} h（{doneSum.effCount} 案）</span>
+          </div>
+          <div>
+            <span className="eyebrow">準時結案</span>
+            <b>{doneSum.onTime}<small className="muted"> / {doneSum.dueCount}</small></b>
+            <span className="muted">結案日 ≤ 交期</span>
+          </div>
+        </div>
+      )}
+
       {shown.length === 0 ? (
         <div className="panel"><div className="empty"><span className="big">📁</span>沒有符合條件的專案</div></div>
       ) : (
@@ -180,6 +244,8 @@ export default function ProjectsPage({ onOpen }) {
 
                   {r.kind === 'assist' ? (
                     <div className="assist-note" style={{ marginTop: 10 }}>協助幫忙・不設預計時數，只統計投入工時</div>
+                  ) : r.status === 'done' ? (
+                    <div style={{ marginTop: 10 }}>{effBlock(r)}</div>
                   ) : (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 }}>
                     <div className={`bar ${lvl}`} style={{ flex: 1 }}>
@@ -197,7 +263,9 @@ export default function ProjectsPage({ onOpen }) {
                       <span className="muted">{r.kind === 'assist' ? ' h' : ` / ${hrs(r.estimated_hours)} h`}</span>
                     </span>
                     <span className="muted">{r.owner?.name ?? '未指派'}</span>
-                    {r.due_date && <span>{r.due_date.slice(5)}　{dueText(r)}</span>}
+                    {r.status === 'done'
+                      ? r.closed_at && <span>結案 {r.closed_at.slice(5)}　{lateText(r)}</span>
+                      : r.due_date && <span>{r.due_date.slice(5)}　{dueText(r)}</span>}
                   </div>
                 </article>
               )
@@ -233,7 +301,7 @@ export default function ProjectsPage({ onOpen }) {
                         </td>
                         <td>{r.owner?.name ?? <span className="muted">未指派</span>}</td>
                         <td>
-                          {r.kind === 'assist' ? <div className="assist-note">協助幫忙（不計進度）</div> : (
+                          {r.kind === 'assist' ? <div className="assist-note">協助幫忙（不計進度）</div> : r.status === 'done' ? effBlock(r, 14) : (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
                             <div className={`bar ${lvl}`} style={{ flex: 1 }}>
                               <i style={{ width: `${Math.min(100, r.p ?? 0)}%` }} />
@@ -252,9 +320,11 @@ export default function ProjectsPage({ onOpen }) {
                           <span className="muted">{r.kind === 'assist' ? ' h' : ` / ${hrs(r.estimated_hours)} h`}</span>
                         </td>
                         <td className="num">
-                          {r.due_date
-                            ? <><div>{r.due_date.slice(5)}</div><div>{dueText(r)}</div></>
-                            : <span className="muted">—</span>}
+                          {r.status === 'done' && r.closed_at
+                            ? <><div>結案 {r.closed_at.slice(5)}</div><div>{lateText(r) || <span className="muted">{r.due_date ? '' : '無交期'}</span>}</div></>
+                            : r.due_date
+                              ? <><div>{r.due_date.slice(5)}</div><div>{dueText(r)}</div></>
+                              : <span className="muted">—</span>}
                         </td>
                         <td><span className={`pill ${STATUS[r.status][1]}`}>{STATUS[r.status][0]}</span></td>
                       </tr>

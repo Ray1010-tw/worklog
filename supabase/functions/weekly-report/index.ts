@@ -399,6 +399,7 @@ function monthSummary(report) {
   return (report.people || []).map((person) => {
     const logs = (report.logs || []).filter((l) => l.user_id === person.id)
     return {
+      id: person.id,
       name: person.name,
       total: sumBy(logs, (l) => l.hours),
       leave: sumBy(logs.filter((l) => l.entry_type === 'leave'), (l) => l.hours),

@@ -101,3 +101,36 @@ export function codeOf(project) {
 export function projectLabel(p) {
   return p.code ? `${p.code}　${p.name}` : p.name
 }
+
+/** 兩個 YYYY-MM-DD 相差幾天（b − a） */
+export function dayDiff(a, b) {
+  if (!a || !b) return null
+  return Math.round((new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000)
+}
+
+/**
+ * 結案專案的執行效率
+ *   工時效率 = 預計總時數 ÷ 實際投入工時（100% 剛好、> 100% 省工時、< 100% 超支）
+ *   交期：結案日 − 交期（負數＝提前、正數＝延遲）
+ *   實際工期：第一筆工時 ～ 結案日
+ */
+export function projectEfficiency(p) {
+  const est = Number(p.estimated_hours || 0)
+  const used = Number(p.used_hours || 0)
+  const closed = p.closed_at || null
+  const days = p.first_work_date && closed ? dayDiff(p.first_work_date, closed) + 1 : null
+  return {
+    eff: p.kind !== 'assist' && est > 0 && used > 0 ? (est / used) * 100 : null,
+    saved: est > 0 ? est - used : null,                 // 正＝省下、負＝超支
+    late: p.due_date && closed ? dayDiff(p.due_date, closed) : null,
+    days: days != null && days >= 1 ? days : null     // 紀錄都在結案日之後（補登）就不算
+  }
+}
+
+/** 效率對應的顏色：normal（≥100%）／warn（80～100%）／over（< 80%） */
+export function effLevel(e) {
+  if (e == null) return 'none'
+  if (e >= 100) return 'normal'
+  if (e >= 80) return 'warn'
+  return 'over'
+}

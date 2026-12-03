@@ -37,7 +37,7 @@ create table if not exists public.projects (
   created_by       uuid references public.profiles(id) on delete set null,
   created_at       timestamptz not null default now()
 );
-create unique index if not exists idx_projects_code on public.projects (upper(code));
+-- （案號可重複：同一案號可有多個工作事項，索引在下面 v2 區塊建立）
 create index if not exists idx_projects_status on public.projects (status);
 
 -- ------------------------------------------------------------
@@ -80,7 +80,8 @@ select
   coalesce(sum(w.hours), 0)::numeric(12,2) as used_hours,
   count(w.id)                            as log_count,
   count(distinct w.user_id)              as people_count,
-  max(w.work_date)                       as last_work_date
+  max(w.work_date)                       as last_work_date,
+  min(w.work_date)                       as first_work_date
 from public.projects p
 left join public.work_logs w on w.project_id = p.id
 group by p.id;
@@ -284,3 +285,76 @@ alter table public.work_logs add constraint work_logs_kind_chk check (
   (entry_type = 'work'  and leave_type is null and (project_id is not null or coalesce(btrim(task_text), '') <> '')) or
   (entry_type = 'leave' and project_id is null and leave_type is not null)
 );
+
+-- ============================================================
+-- v4：自填工作 → 自動併入專案：建立專案（或修改案號）時，把「打過這個案號」的自填紀錄併進來
+create or replace function public.link_free_logs(p_project uuid)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_code text; v_pat text; n int;
+begin
+  select upper(btrim(code)) into v_code from public.projects where id = p_project;
+  if coalesce(v_code, '') = '' then return 0; end if;
+  -- 同一個案號有好幾個工作事項時，不知道該併到哪個，就不動
+  if (select count(*) from public.projects where upper(btrim(code)) = v_code) <> 1 then return 0; end if;
+  v_pat := '(^|[^0-9A-Z])' || regexp_replace(v_code, '([.^$*+?()\[\]{}|\\-])', '\\\1', 'g') || '([^0-9]|$)';
+  update public.work_logs set project_id = p_project
+   where entry_type = 'work' and project_id is null and upper(coalesce(task_text, '')) ~ v_pat;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+create or replace function public.trg_projects_link_logs()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  perform public.link_free_logs(new.id);
+  return new;
+end $$;
+
+drop trigger if exists projects_link_logs on public.projects;
+create trigger projects_link_logs after insert or update of code on public.projects
+  for each row execute function public.trg_projects_link_logs();
+
+revoke all on function public.link_free_logs(uuid) from public, anon, authenticated;
+revoke all on function public.trg_projects_link_logs() from public, anon, authenticated;
+
+
+
+-- ============================================================
+-- v5：結案日（算執行效率用）
+--   狀態改成「結案」時自動記下結案日（台灣日期），改回在線／暫停就清掉
+-- ============================================================
+alter table public.projects add column if not exists closed_at date;
+
+create or replace function public.trg_projects_closed()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if new.status = 'done' then
+    new.closed_at := coalesce(new.closed_at, public.tw_today());
+  else
+    new.closed_at := null;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists projects_closed on public.projects;
+create trigger projects_closed before insert or update on public.projects
+  for each row execute function public.trg_projects_closed();
+
+-- 之前就已經結案的專案：用最後一筆工時的日期當結案日
+update public.projects p
+   set closed_at = coalesce((select max(w.work_date) from public.work_logs w where w.project_id = p.id), p.created_at::date)
+ where p.status = 'done' and p.closed_at is null;
+
+-- 進度彙總加上「第一筆工時日期」（算實際工期）
+create or replace view public.project_progress
+with (security_invoker = true) as
+select
+  p.id                                   as project_id,
+  coalesce(sum(w.hours), 0)::numeric(12,2) as used_hours,
+  count(w.id)                            as log_count,
+  count(distinct w.user_id)              as people_count,
+  max(w.work_date)                       as last_work_date,
+  min(w.work_date)                       as first_work_date
+from public.projects p
+left join public.work_logs w on w.project_id = p.id
+group by p.id;

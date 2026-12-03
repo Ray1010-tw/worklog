@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
 import { fetchAll } from '../lib/reportData.js'
-import { hrs, pct, pctLevel, daysLeft, prettyDate, downloadCsv } from '../lib/utils.js'
+import { hrs, pct, pctLevel, daysLeft, prettyDate, downloadCsv, projectEfficiency, effLevel } from '../lib/utils.js'
 import { PROJECT_STATUS as STATUS } from '../lib/constants.js'
 
 export default function ProjectDetail({ projectId, profile, onBack }) {
@@ -32,7 +32,10 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
   const assist = project?.kind === 'assist'
   const p = project && !assist ? pct(used, project.estimated_hours) : null
   const lvl = pctLevel(p)
-  const d = project && !assist ? daysLeft(project.due_date) : null
+  const done = project?.status === 'done'
+  const d = project && !assist && !done ? daysLeft(project.due_date) : null
+  const firstDate = logs.length ? logs.reduce((m, r) => (r.work_date < m ? r.work_date : m), logs[0].work_date) : null
+  const eff = project && done && !assist ? projectEfficiency({ ...project, used_hours: used, first_work_date: firstDate }) : null
 
   // 每人投入
   const perPerson = useMemo(() => {
@@ -96,6 +99,29 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
 
         {assist ? (
           <p className="assist-note" style={{ marginTop: 16, marginBottom: 0 }}>協助幫忙專案：不設預計總時數與交期，只統計大家投入的工時。</p>
+        ) : eff ? (
+          <div className="eff-sum" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+            <div>
+              <span className="eyebrow">結案效率</span>
+              <b className={`pct ${effLevel(eff.eff)}`}>{eff.eff == null ? '—' : `${eff.eff.toFixed(0)}%`}</b>
+              <span className="muted">
+                {eff.eff == null ? (Number(project.estimated_hours) > 0 ? '沒有工時紀錄' : '沒有設定預計時數')
+                  : `預計 ${hrs(project.estimated_hours)} h ÷ 實際 ${hrs(used)} h，${eff.saved >= 0 ? `省 ${hrs(eff.saved)} h` : `超支 ${hrs(-eff.saved)} h`}`}
+              </span>
+            </div>
+            <div>
+              <span className="eyebrow">結案日</span>
+              <b style={{ fontSize: 20 }}>{project.closed_at ?? '—'}</b>
+              <span className={eff.late == null ? 'muted' : eff.late <= 0 ? 'pct normal' : 'pct over'} style={{ fontSize: 12.5 }}>
+                {eff.late == null ? (project.due_date ? '' : '沒有交期') : eff.late === 0 ? '準時' : eff.late < 0 ? `比交期提前 ${-eff.late} 天` : `比交期延遲 ${eff.late} 天`}
+              </span>
+            </div>
+            <div>
+              <span className="eyebrow">實際工期</span>
+              <b style={{ fontSize: 20 }}>{eff.days == null ? '—' : `${eff.days} 天`}</b>
+              <span className="muted">{firstDate ? `${firstDate} 起` : ''}</span>
+            </div>
+          </div>
         ) : (
         <div style={{ marginTop: 18 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
@@ -111,7 +137,7 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
         {!assist && <div className="kpi"><div className="label">預計總時數</div><div className="value">{hrs(project.estimated_hours)}<small>h</small></div></div>}
         <div className="kpi hi"><div className="label">累計已投入</div><div className="value">{hrs(used)}<small>h</small></div></div>
         {!assist && <div className="kpi">
-          <div className="label">{remaining >= 0 ? '剩餘可用' : '已超支'}</div>
+          <div className="label">{done ? (remaining >= 0 ? '省下工時' : '超支工時') : remaining >= 0 ? '剩餘可用' : '已超支'}</div>
           <div className="value" style={{ color: remaining < 0 ? 'var(--danger)' : undefined }}>
             {hrs(Math.abs(remaining))}<small>h</small>
           </div>
