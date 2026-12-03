@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
-import { todayStr, weekRange, monthRange, prettyDate, hrs, isOffDay } from '../lib/utils.js'
-import { LEAVE_TYPES, DAILY_MIN_HOURS } from '../lib/constants.js'
+import { todayStr, weekRange, monthRange, prettyDate, hrs, isOffDay, shortUntil } from '../lib/utils.js'
+import { LEAVE_TYPES, DAILY_MIN_HOURS, DAILY_CUTOFF } from '../lib/constants.js'
 import { fetchReport, downloadTimesheet, recentMonths } from '../lib/reportData.js'
 import ProjectPicker from '../components/ProjectPicker.jsx'
 
@@ -176,7 +176,9 @@ export default function LogPage({ profile }) {
   async function downloadMine() {
     setDlBusy(true); setErr('')
     try {
-      const report = await fetchReport(dlMonth, { userId: profile.id, asOf: todayStr() })
+      const report = await fetchReport(dlMonth, dlMonth === todayStr().slice(0, 7)
+        ? { userId: profile.id, asOf: todayStr(), shortUntil: shortUntil(DAILY_CUTOFF) }
+        : { userId: profile.id })
       await downloadTimesheet(report, { userId: profile.id, personName: profile.name })
     } catch (e2) {
       setErr(`下載失敗：${e2.message}`)
@@ -303,7 +305,7 @@ export default function LogPage({ profile }) {
           <div className="mine">
             {byDay.map(([day, list]) => {
               const dt = list.reduce((s, r) => s + Number(r.hours), 0)
-              const short = !isOffDay(day, holidays) && day <= today && dt < DAILY_MIN_HOURS
+              const short = !isOffDay(day, holidays) && day <= shortUntil(DAILY_CUTOFF) && dt < DAILY_MIN_HOURS
               return (
                 <div key={day}>
                   <div className="mine-day">

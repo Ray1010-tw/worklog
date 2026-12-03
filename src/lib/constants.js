@@ -24,3 +24,6 @@ export const PROJECT_STATUS = {
 
 /** 專案型態：協助幫忙不設預計總時數與交期，只統計投入工時 */
 export const PROJECT_KINDS = { project: '一般專案', assist: '協助幫忙' }
+
+/** 每天幾點算「今天該填完了」（跟 LINE 提醒同一時間）；之前今天不標未滿 */
+export const DAILY_CUTOFF = '17:50'

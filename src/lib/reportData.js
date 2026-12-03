@@ -38,7 +38,7 @@ export function recentMonths(n = 6, ref = new Date()) {
  * 撈一個月的工時資料，整理成工時表產生器要的格式
  * （跟資料庫排程送給 Edge Function 的格式一模一樣）
  */
-export async function fetchReport(month, { asOf = null, userId = null } = {}) {
+export async function fetchReport(month, { asOf = null, userId = null, shortUntil } = {}) {
   const { from, to } = monthBounds(month)
 
   const [logs, peopleRes, holRes] = await Promise.all([
@@ -77,7 +77,7 @@ export async function fetchReport(month, { asOf = null, userId = null } = {}) {
     .map(({ id, name, department, username }) => ({ id, name, department, username }))
     .sort((a, b) => String(a.username || a.name).localeCompare(String(b.username || b.name)))
 
-  return { month, as_of: asOf, holidays: holRes.data || [], people, logs: flat }
+  return { month, as_of: asOf, ...(shortUntil !== undefined ? { short_until: shortUntil } : {}), holidays: holRes.data || [], people, logs: flat }
 }
 
 /** 在瀏覽器產生 xlsx 並下載。ExcelJS 很大，按下去才載入，不拖慢平常開網頁的速度。 */

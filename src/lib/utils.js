@@ -134,3 +134,15 @@ export function effLevel(e) {
   if (e >= 80) return 'warn'
   return 'over'
 }
+
+/** 台灣現在的日期與時間：{ date: 'YYYY-MM-DD', hm: 'HH:MM' } */
+export function taipeiNow() {
+  const s = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Taipei', hour12: false })
+  return { date: s.slice(0, 10), hm: s.slice(11, 16) }
+}
+
+/** 「未滿 8 小時」要檢查到哪一天：17:50 以後含今天，之前只到昨天 */
+export function shortUntil(cutoff = '17:50') {
+  const n = taipeiNow()
+  return n.hm >= cutoff ? n.date : addDays(n.date, -1)
+}

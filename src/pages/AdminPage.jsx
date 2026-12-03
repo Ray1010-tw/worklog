@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
-import { hrs, todayStr, prettyDate, isOffDay } from '../lib/utils.js'
-import { WORK_TYPES, DAILY_MIN_HOURS, PROJECT_KINDS } from '../lib/constants.js'
+import { hrs, todayStr, prettyDate, isOffDay, shortUntil } from '../lib/utils.js'
+import { WORK_TYPES, DAILY_MIN_HOURS, PROJECT_KINDS, DAILY_CUTOFF } from '../lib/constants.js'
 import { fetchAll, fetchReport, downloadTimesheet, recentMonths, monthBounds } from '../lib/reportData.js'
 import { monthSummary } from '../lib/timesheet.js'
 
@@ -484,7 +484,7 @@ function ReportsTab() {
       setLoading(true); setErr('')
       try {
         const isCurrent = month === todayStr().slice(0, 7)
-        setReport(await fetchReport(month, { asOf: isCurrent ? todayStr() : null }))
+        setReport(await fetchReport(month, isCurrent ? { asOf: todayStr(), shortUntil: shortUntil(DAILY_CUTOFF) } : {}))
       } catch (e) { setErr(e.message) }
       setLoading(false)
     })()
@@ -592,7 +592,7 @@ function ReportsTab() {
 function PersonLogs({ report, personId, onClose }) {
   const person = report.people.find((p) => p.id === personId)
   const today = todayStr()
-  const asOf = report.as_of || today
+  const lim = report.short_until !== undefined ? report.short_until : report.as_of
   const hol = useMemo(() => new Map((report.holidays || []).map((h) => [String(h.day).slice(0, 10), h.name])), [report])
   const logs = useMemo(() => report.logs.filter((l) => l.user_id === personId), [report, personId])
   const byDay = useMemo(() => {
@@ -639,7 +639,7 @@ function PersonLogs({ report, personId, onClose }) {
           <div className="mine">
             {byDay.map(([day, list]) => {
               const dt = list.reduce((a, l) => a + Number(l.hours), 0)
-              const short = !isOffDay(day, hol) && day <= asOf && dt < DAILY_MIN_HOURS
+              const short = !isOffDay(day, hol) && (!lim || day <= lim) && dt < DAILY_MIN_HOURS
               return (
                 <div key={day}>
                   <div className="mine-day">

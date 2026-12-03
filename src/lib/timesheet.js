@@ -11,6 +11,7 @@
 //  {
 //    month: '2026-11',               // 哪個月（日曆月：1 號～月底）
 //    as_of: '2026-11-27' | null,     // 統計至哪天（週報用）
+//    short_until: '2026-11-26',      // （選填）未滿 8 小時只檢查到這天；沒給就用 as_of
 //    holidays: [{ day, name }],
 //    people:   [{ id, name, department, username }],
 //    logs:     [{ user_id, work_date, hours, entry_type, leave_type,
@@ -35,6 +36,9 @@ const HEAD_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F
 const HIDE_ZERO = 'General;-General;;@'   // 公式保留，但 0 不顯示
 
 /* ---------------- 小工具 ---------------- */
+
+/** 未滿 8 小時要檢查到哪天 */
+const shortLimit = (report) => (report.short_until !== undefined ? report.short_until : report.as_of)
 
 const pad2 = (n) => String(n).padStart(2, '0')
 
@@ -211,7 +215,8 @@ function addPersonSheet(wb, report, person, logs, days, used) {
     const col = FIRST_DAY_COL + i
     const v = sumBy(items, (it) => it.days[d.iso])
     grand += v
-    const short = !d.weekend && !d.holiday && (!report.as_of || d.iso <= report.as_of) && v < DAILY_MIN_HOURS
+    const lim = shortLimit(report)
+    const short = !d.weekend && !d.holiday && (!lim || d.iso <= lim) && v < DAILY_MIN_HOURS
     const cell = ws.getCell(sumRow, col)
     cell.value = { formula: `SUM(${L(col)}${firstItemRow}:${L(col)}${lastItemRow})`, result: v }
     style(cell, {
@@ -269,7 +274,7 @@ function addSummarySheet(wb, report, peopleLogs, days, used) {
   for (const { person, logs } of peopleLogs) {
     const by = (type) => sumBy(logs.filter((l) => (l.entry_type === 'leave' ? LEAVE_WORK_TYPE : (l.work_type || '有效')) === type), (l) => l.hours)
     const leaveH = sumBy(logs.filter((l) => l.entry_type === 'leave'), (l) => l.hours)
-    const short = shortDays(days, logs, report.as_of).map((d) => `${d.m}/${d.d}`)
+    const short = shortDays(days, logs, shortLimit(report)).map((d) => `${d.m}/${d.d}`)
     const vals = [person.name, person.department || '', by('有效'), by('無效'), by('無效中有效'), sumBy(logs, (l) => l.hours), leaveH, short.join('、') || '—']
     vals.forEach((v, i) => {
       const c = ws.getCell(r, i + 1); c.value = v
@@ -370,7 +375,7 @@ export function monthSummary(report) {
       name: person.name,
       total: sumBy(logs, (l) => l.hours),
       leave: sumBy(logs.filter((l) => l.entry_type === 'leave'), (l) => l.hours),
-      short: shortDays(days, logs, report.as_of).map((d) => `${d.m}/${d.d}`)
+      short: shortDays(days, logs, shortLimit(report)).map((d) => `${d.m}/${d.d}`)
     }
   })
 }
