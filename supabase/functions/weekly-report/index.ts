@@ -30,6 +30,9 @@ const PROJECT_STATUS = {
 /** 專案型態：協助幫忙不設預計總時數與交期，只統計投入工時 */
 const PROJECT_KINDS = { project: '一般專案', assist: '協助幫忙' }
 
+/** 每天幾點算「今天該填完了」（跟 LINE 提醒同一時間）；之前今天不標未滿 */
+const DAILY_CUTOFF = '17:50'
+
 // ---------- timesheet.js ----------
 // ============================================================
 //  工時表產生器（照公司「工時表」格式）
@@ -44,6 +47,7 @@ const PROJECT_KINDS = { project: '一般專案', assist: '協助幫忙' }
 //  {
 //    month: '2026-11',               // 哪個月（日曆月：1 號～月底）
 //    as_of: '2026-11-27' | null,     // 統計至哪天（週報用）
+//    short_until: '2026-11-26',      // （選填）未滿 8 小時只檢查到這天；沒給就用 as_of
 //    holidays: [{ day, name }],
 //    people:   [{ id, name, department, username }],
 //    logs:     [{ user_id, work_date, hours, entry_type, leave_type,
@@ -68,6 +72,9 @@ const HEAD_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F
 const HIDE_ZERO = 'General;-General;;@'   // 公式保留，但 0 不顯示
 
 /* ---------------- 小工具 ---------------- */
+
+/** 未滿 8 小時要檢查到哪天 */
+const shortLimit = (report) => (report.short_until !== undefined ? report.short_until : report.as_of)
 
 const pad2 = (n) => String(n).padStart(2, '0')
 
@@ -244,7 +251,8 @@ function addPersonSheet(wb, report, person, logs, days, used) {
     const col = FIRST_DAY_COL + i
     const v = sumBy(items, (it) => it.days[d.iso])
     grand += v
-    const short = !d.weekend && !d.holiday && (!report.as_of || d.iso <= report.as_of) && v < DAILY_MIN_HOURS
+    const lim = shortLimit(report)
+    const short = !d.weekend && !d.holiday && (!lim || d.iso <= lim) && v < DAILY_MIN_HOURS
     const cell = ws.getCell(sumRow, col)
     cell.value = { formula: `SUM(${L(col)}${firstItemRow}:${L(col)}${lastItemRow})`, result: v }
     style(cell, {
@@ -302,7 +310,7 @@ function addSummarySheet(wb, report, peopleLogs, days, used) {
   for (const { person, logs } of peopleLogs) {
     const by = (type) => sumBy(logs.filter((l) => (l.entry_type === 'leave' ? LEAVE_WORK_TYPE : (l.work_type || '有效')) === type), (l) => l.hours)
     const leaveH = sumBy(logs.filter((l) => l.entry_type === 'leave'), (l) => l.hours)
-    const short = shortDays(days, logs, report.as_of).map((d) => `${d.m}/${d.d}`)
+    const short = shortDays(days, logs, shortLimit(report)).map((d) => `${d.m}/${d.d}`)
     const vals = [person.name, person.department || '', by('有效'), by('無效'), by('無效中有效'), sumBy(logs, (l) => l.hours), leaveH, short.join('、') || '—']
     vals.forEach((v, i) => {
       const c = ws.getCell(r, i + 1); c.value = v
@@ -403,7 +411,7 @@ function monthSummary(report) {
       name: person.name,
       total: sumBy(logs, (l) => l.hours),
       leave: sumBy(logs.filter((l) => l.entry_type === 'leave'), (l) => l.hours),
-      short: shortDays(days, logs, report.as_of).map((d) => `${d.m}/${d.d}`)
+      short: shortDays(days, logs, shortLimit(report)).map((d) => `${d.m}/${d.d}`)
     }
   })
 }
@@ -486,7 +494,7 @@ Deno.serve(async (req) => {
   }
   for (const report of reports) {
     await addFile(buildTimesheetWorkbook(ExcelJS, report, { persons: false }), summaryFilename(report))
-    const people = (report.people || []).slice()
+    const people = (report.people || []).filter((p) => p.report_attach !== false)
       .sort((a, b) => String(a.username || a.name).localeCompare(String(b.username || b.name)))
     for (const person of people) {
       await addFile(buildTimesheetWorkbook(ExcelJS, report, { userId: person.id }), timesheetFilename(report, person.name))
@@ -497,7 +505,7 @@ Deno.serve(async (req) => {
   const subject = `${body.test ? '[測試] ' : ''}【工時週報】${monthTitle(latest)}`
   const html = `
     <div style="font-family:-apple-system,'Segoe UI','Microsoft JhengHei',sans-serif;color:#222;line-height:1.6">
-      <p>各位好，附件是部門工時表：一個總表檔，以及每人各一個工時表檔（公司格式）。以下是摘要：</p>
+      <p>各位好，附件是部門工時表：一個總表檔，以及同仁各自的工時表檔（公司格式）。以下是摘要：</p>
       ${reports.slice().reverse().map(summaryHtml).join('')}
       <p style="margin-top:22px;color:#888;font-size:12px">此信由部門工作回報系統自動寄出${body.test ? '（管理員手動測試）' : '，每週五 17:50'}。</p>
     </div>`

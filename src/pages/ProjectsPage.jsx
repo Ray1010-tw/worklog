@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase.js'
 import { hrs, pct, pctLevel, daysLeft, downloadCsv, projectEfficiency, effLevel } from '../lib/utils.js'
 import { PROJECT_STATUS as STATUS } from '../lib/constants.js'
+import StatusControl, { canEditStatus } from '../components/StatusControl.jsx'
 
-export default function ProjectsPage({ onOpen }) {
+export default function ProjectsPage({ onOpen, profile }) {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [status, setStatus] = useState('active')
@@ -12,9 +13,9 @@ export default function ProjectsPage({ onOpen }) {
   const [sort, setSort] = useState('due')
   const [showFilters, setShowFilters] = useState(false)
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true)
+  async function load(spinner = true) {
+    {
+      if (spinner) setLoading(true)
       const [{ data: projects }, { data: prog }] = await Promise.all([
         supabase.from('projects').select('*, owner:owner_id(id, name)').order('code'),
         supabase.from('project_progress').select('*')
@@ -22,8 +23,11 @@ export default function ProjectsPage({ onOpen }) {
       const map = new Map((prog || []).map((p) => [p.project_id, p]))
       setRows((projects || []).map((p) => ({ ...p, ...(map.get(p.id) || { used_hours: 0, people_count: 0, log_count: 0 }) })))
       setLoading(false)
-    })()
-  }, [])
+    }
+  }
+  useEffect(() => { load() }, [])
+
+  const canStatus = canEditStatus(profile)
 
   const owners = useMemo(() => {
     const m = new Map()
@@ -239,7 +243,7 @@ export default function ProjectsPage({ onOpen }) {
                         <div className="card-sub">{[r.customer, r.machine_model].filter(Boolean).join('・')}</div>
                       )}
                     </div>
-                    <span className={`pill ${STATUS[r.status][1]}`}>{STATUS[r.status][0]}</span>
+                    <StatusControl project={r} canEdit={canStatus} onChanged={() => load(false)} />
                   </div>
 
                   {r.kind === 'assist' ? (
@@ -326,7 +330,7 @@ export default function ProjectsPage({ onOpen }) {
                               ? <><div>{r.due_date.slice(5)}</div><div>{dueText(r)}</div></>
                               : <span className="muted">—</span>}
                         </td>
-                        <td><span className={`pill ${STATUS[r.status][1]}`}>{STATUS[r.status][0]}</span></td>
+                        <td><StatusControl project={r} canEdit={canStatus} onChanged={() => load(false)} /></td>
                       </tr>
                     )
                   })}

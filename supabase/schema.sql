@@ -358,3 +358,46 @@ select
 from public.projects p
 left join public.work_logs w on w.project_id = p.id
 group by p.id;
+
+
+-- ============================================================
+-- v6：週報附件勾選（沒勾的人，週五寄信時不附他的個人工時表）
+-- ============================================================
+alter table public.profiles add column if not exists report_attach boolean not null default true;
+
+-- ============================================================
+-- v7：指定人員可修改專案狀態（只限狀態：在線／暫停／結案）
+-- ============================================================
+alter table public.profiles add column if not exists can_manage_status boolean not null default false;
+
+create or replace function public.set_project_status(p_project uuid, p_status text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_status not in ('active', 'paused', 'done') then raise exception '狀態不正確'; end if;
+  if not (public.is_admin() or exists (
+      select 1 from public.profiles where id = auth.uid() and is_active and can_manage_status)) then
+    raise exception '你沒有修改專案狀態的權限';
+  end if;
+  update public.projects set status = p_status where id = p_project;
+  if not found then raise exception '找不到這個專案'; end if;
+end $$;
+revoke all on function public.set_project_status(uuid, text) from public, anon;
+grant execute on function public.set_project_status(uuid, text) to authenticated;
+
+-- 安全修正：一般同仁可以改自己的資料，但不能改權限類欄位（管理員、停用、提醒、附件、專案狀態權限）
+create or replace function public.trg_profiles_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and not public.is_admin() then
+    new.role := old.role;
+    new.is_active := old.is_active;
+    new.remind := old.remind;
+    new.report_attach := old.report_attach;
+    new.can_manage_status := old.can_manage_status;
+    new.username := old.username;
+  end if;
+  return new;
+end $$;
+drop trigger if exists profiles_guard on public.profiles;
+create trigger profiles_guard before update on public.profiles
+  for each row execute function public.trg_profiles_guard();

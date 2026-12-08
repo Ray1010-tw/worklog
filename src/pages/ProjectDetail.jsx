@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase.js'
 import { fetchAll } from '../lib/reportData.js'
 import { hrs, pct, pctLevel, daysLeft, prettyDate, downloadCsv, projectEfficiency, effLevel } from '../lib/utils.js'
 import { PROJECT_STATUS as STATUS } from '../lib/constants.js'
+import StatusControl, { canEditStatus } from '../components/StatusControl.jsx'
 
 export default function ProjectDetail({ projectId, profile, onBack }) {
   const [project, setProject] = useState(null)
@@ -75,7 +76,10 @@ export default function ProjectDetail({ projectId, profile, onBack }) {
             {project.code && <div className="code-cell" style={{ fontSize: 15 }}>{project.code}</div>}
             <h2>{project.name}{assist && <span className="pill pill-assist" style={{ marginLeft: 8, verticalAlign: 'middle' }}>協助幫忙</span>}</h2>
           </div>
-          <span className={`pill ${STATUS[project.status][1]}`}>{STATUS[project.status][0]}</span>
+          <StatusControl project={project} canEdit={canEditStatus(profile)} onChanged={async () => {
+            const { data } = await supabase.from('projects').select('*, owner:owner_id(name)').eq('id', projectId).maybeSingle()
+            if (data) setProject(data)
+          }} />
         </div>
 
         <div className="meta-grid">

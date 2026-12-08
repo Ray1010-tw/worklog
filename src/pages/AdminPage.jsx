@@ -4,8 +4,9 @@ import { hrs, todayStr, prettyDate, isOffDay, shortUntil } from '../lib/utils.js
 import { WORK_TYPES, DAILY_MIN_HOURS, PROJECT_KINDS, DAILY_CUTOFF } from '../lib/constants.js'
 import { fetchAll, fetchReport, downloadTimesheet, recentMonths, monthBounds } from '../lib/reportData.js'
 import { monthSummary } from '../lib/timesheet.js'
+import WeeklyReport from './WeeklyReport.jsx'
 
-const TABS = [['projects', '專案管理'], ['people', '人員管理'], ['reports', '工時報表'], ['settings', '系統設定']]
+const TABS = [['projects', '專案管理'], ['people', '人員管理'], ['weekly', '管理週報'], ['reports', '工時報表'], ['settings', '系統設定']]
 
 export default function AdminPage({ profile }) {
   const [tab, setTab] = useState('projects')
@@ -18,6 +19,7 @@ export default function AdminPage({ profile }) {
       </div>
       {tab === 'projects' && <ProjectsTab profile={profile} />}
       {tab === 'people' && <PeopleTab profile={profile} />}
+      {tab === 'weekly' && <WeeklyReport />}
       {tab === 'reports' && <ReportsTab />}
       {tab === 'settings' && <SettingsTab />}
     </>
@@ -367,15 +369,18 @@ function PeopleTab({ profile }) {
   }
 
   const remindOn = people.filter((p) => p.is_active && p.remind).length
+  const attachOn = people.filter((p) => p.is_active && p.report_attach !== false).length
 
   return (
     <div className="panel pad">
       <div className="eyebrow">註冊後自動出現在這裡</div>
-      <h3 className="h-sec">人員 <span className="muted" style={{ fontWeight: 400 }}>{people.length} 人・{remindOn} 人列入下班提醒</span></h3>
+      <h3 className="h-sec">人員 <span className="muted" style={{ fontWeight: 400 }}>{people.length} 人・{remindOn} 人列入下班提醒・{attachOn} 人附週報工時表</span></h3>
       {err && <div className="alert alert-error">{err}</div>}
       <p className="muted" style={{ marginTop: -6 }}>
         勾選「下班提醒」的人，平日 17:50 若當天還沒填滿 {DAILY_MIN_HOURS} 小時，名字會出現在 LINE 群組的提醒訊息裡。
         不需要提醒的人（例如外勤、主管）取消勾選即可。
+        「週報附件」有勾的人，週五寄信時才會附上他的個人工時表（總表仍列全部人）。
+        「改專案狀態」有勾的人，可以在專案列表把專案改成在線／暫停／結案，其他專案資料仍只有管理員能改。
       </p>
 
       <div className="cards only-sm">
@@ -391,10 +396,21 @@ function PeopleTab({ profile }) {
                 {stats[p.id]?.leave ? <div className="muted" style={{ fontWeight: 400 }}>請假 {hrs(stats[p.id].leave)} h</div> : null}
               </span>
             </div>
-            <label className="switch-row">
-              <input type="checkbox" checked={p.remind} disabled={!p.is_active} onChange={() => update(p, { remind: !p.remind })} />
-              <span>下班提醒</span>
-            </label>
+            <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
+              <label className="switch-row">
+                <input type="checkbox" checked={p.remind} disabled={!p.is_active} onChange={() => update(p, { remind: !p.remind })} />
+                <span>下班提醒</span>
+              </label>
+              <label className="switch-row">
+                <input type="checkbox" checked={p.report_attach !== false} disabled={!p.is_active} onChange={() => update(p, { report_attach: p.report_attach === false })} />
+                <span>週報附件</span>
+              </label>
+              <label className="switch-row">
+                <input type="checkbox" checked={p.role === 'admin' || !!p.can_manage_status} disabled={!p.is_active || p.role === 'admin'}
+                       onChange={() => update(p, { can_manage_status: !p.can_manage_status })} />
+                <span>改專案狀態</span>
+              </label>
+            </div>
             <div className="row" style={{ marginTop: 8 }}>
               <label className="field" style={{ marginBottom: 0 }}>
                 <span>部門</span>
@@ -419,7 +435,7 @@ function PeopleTab({ profile }) {
             <tr>
               <th>姓名</th><th>登入帳號</th><th>部門</th>
               <th className="num">本月工作</th><th className="num">本月請假</th>
-              <th>下班提醒</th><th>權限</th><th>狀態</th>
+              <th>下班提醒</th><th>週報附件</th><th>改專案狀態</th><th>權限</th><th>狀態</th>
             </tr>
           </thead>
           <tbody>
@@ -437,6 +453,21 @@ function PeopleTab({ profile }) {
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
                     <input type="checkbox" checked={p.remind} disabled={!p.is_active} onChange={() => update(p, { remind: !p.remind })} />
                     {p.remind ? '提醒' : '不提醒'}
+                  </label>
+                </td>
+                <td>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={p.report_attach !== false} disabled={!p.is_active}
+                           onChange={() => update(p, { report_attach: p.report_attach === false })} />
+                    {p.report_attach !== false ? '附上' : '不附'}
+                  </label>
+                </td>
+                <td>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}
+                         title={p.role === 'admin' ? '管理員本來就可以改' : ''}>
+                    <input type="checkbox" checked={p.role === 'admin' || !!p.can_manage_status} disabled={!p.is_active || p.role === 'admin'}
+                           onChange={() => update(p, { can_manage_status: !p.can_manage_status })} />
+                    {p.role === 'admin' ? '管理員' : p.can_manage_status ? '可以' : '不行'}
                   </label>
                 </td>
                 <td style={{ width: 120 }}>

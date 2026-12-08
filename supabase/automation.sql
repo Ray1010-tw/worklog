@@ -177,7 +177,7 @@ returns jsonb language sql stable security definer set search_path = public as $
     'as_of', to_char(p_as_of, 'YYYY-MM-DD'),
     'holidays', coalesce((select jsonb_agg(jsonb_build_object('day', to_char(h.day, 'YYYY-MM-DD'), 'name', h.name) order by h.day)
                           from public.holidays h, b where h.day between b.f and b.t), '[]'::jsonb),
-    'people', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'department', p.department, 'username', p.username))
+    'people', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'department', p.department, 'username', p.username, 'report_attach', p.report_attach))
                         from public.profiles p
                         where p.is_active or exists (select 1 from l where l.user_id = p.id)), '[]'::jsonb),
     'logs', coalesce((select jsonb_agg(jsonb_build_object(

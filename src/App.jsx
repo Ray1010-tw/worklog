@@ -101,7 +101,7 @@ export default function App() {
         {page === 'projects' && (
           openProject
             ? <ProjectDetail projectId={openProject} profile={profile} onBack={() => setOpenProject(null)} />
-            : <ProjectsPage onOpen={(id) => { setOpenProject(id); window.scrollTo({ top: 0 }) }} />
+            : <ProjectsPage profile={profile} onOpen={(id) => { setOpenProject(id); window.scrollTo({ top: 0 }) }} />
         )}
         {page === 'admin' && isAdmin && <AdminPage profile={profile} />}
       </main>
