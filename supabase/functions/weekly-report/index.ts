@@ -71,6 +71,15 @@ const OFF_DAY_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFED
 const HEAD_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } }
 const HIDE_ZERO = 'General;-General;;@'   // 公式保留，但 0 不顯示
 
+/**
+ * 依數值給固定的數字格式。日期欄很窄，用「通用格式」時 Excel 會把 1.5 四捨五入顯示成 2，
+ * 所以整數用 0、有小數用 0.0#，再配合「縮小字型以適合欄寬」，小數一定照實顯示。
+ */
+function numFmtFor(v, hideZero = true) {
+  const f = Number.isInteger(Number(v || 0)) ? '0' : '0.0#'
+  return hideZero ? `${f};-${f};;@` : f
+}
+
 /* ---------------- 小工具 ---------------- */
 
 /** 未滿 8 小時要檢查到哪天 */
@@ -236,11 +245,15 @@ function addPersonSheet(wb, report, person, logs, days, used) {
       const v = it ? it.days[d.iso] : undefined
       cell.value = v ? v : null
       if (v) rowTotal += v
-      style(cell, { align: { horizontal: 'center' }, fill: d.weekend || d.holiday ? OFF_DAY_FILL : undefined })
+      style(cell, {
+        align: { horizontal: 'center', shrinkToFit: true },
+        fill: d.weekend || d.holiday ? OFF_DAY_FILL : undefined,
+        numFmt: v ? numFmtFor(v) : undefined
+      })
     })
     const tc = ws.getCell(r, totalCol)
     tc.value = { formula: `SUM(${L(FIRST_DAY_COL)}${r}:${L(lastDayCol)}${r})`, result: num(rowTotal) }
-    style(tc, { align: { horizontal: 'center' }, numFmt: HIDE_ZERO })
+    style(tc, { align: { horizontal: 'center', shrinkToFit: true }, numFmt: numFmtFor(rowTotal) })
   }
 
   // 每日合計
@@ -257,14 +270,14 @@ function addPersonSheet(wb, report, person, logs, days, used) {
     cell.value = { formula: `SUM(${L(col)}${firstItemRow}:${L(col)}${lastItemRow})`, result: v }
     style(cell, {
       font: { ...FONT, bold: true, color: { argb: short ? 'FFC00000' : 'FF000000' } },
-      align: { horizontal: 'center' },
+      align: { horizontal: 'center', shrinkToFit: true },
       fill: d.weekend || d.holiday ? OFF_DAY_FILL : HEAD_FILL,
-      numFmt: short ? undefined : HIDE_ZERO       // 漏填的平日保留紅色 0，其他的 0 隱藏
+      numFmt: numFmtFor(v, !short)                // 漏填的平日保留紅色 0，其他的 0 隱藏
     })
   })
   const g = ws.getCell(sumRow, totalCol)
   g.value = { formula: `SUM(${L(FIRST_DAY_COL)}${sumRow}:${L(lastDayCol)}${sumRow})`, result: num(grand) }
-  style(g, { font: { ...FONT, bold: true }, align: { horizontal: 'center' }, fill: HEAD_FILL })
+  style(g, { font: { ...FONT, bold: true }, align: { horizontal: 'center', shrinkToFit: true }, fill: HEAD_FILL, numFmt: numFmtFor(grand, false) })
 
   // 註記與簽章（位置對齊原表：主管簽章在 O 欄、員工簽章在 Y 欄）
   const n0 = sumRow + 2
