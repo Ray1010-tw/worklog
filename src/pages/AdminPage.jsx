@@ -5,6 +5,7 @@ import { WORK_TYPES, DAILY_MIN_HOURS, PROJECT_KINDS, DAILY_CUTOFF } from '../lib
 import { fetchAll, fetchReport, downloadTimesheet, recentMonths, monthBounds } from '../lib/reportData.js'
 import { monthSummary, withHolidays } from '../lib/timesheet.js'
 import WeeklyReport from './WeeklyReport.jsx'
+import ImportProjects from '../components/ImportProjects.jsx'
 
 const TABS = [['projects', '專案管理'], ['people', '人員管理'], ['weekly', '管理週報'], ['reports', '工時報表'], ['settings', '系統設定']]
 
@@ -261,10 +262,16 @@ function ProjectsTab({ profile }) {
             <div className="eyebrow">目前共 {shown.length} 項</div>
             <h3 className="h-sec" style={{ marginBottom: 0 }}>工作事項清單</h3>
           </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
           <label className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
             <input type="checkbox" checked={showDone} onChange={() => setShowDone(!showDone)} />
             顯示已結案
           </label>
+            <ImportProjects profile={profile} people={people} onDone={(n) => {
+              setMsg(`已建立 ${n} 個專案 ✓`); load(); window.scrollTo({ top: 0, behavior: 'smooth' })
+              setTimeout(() => setMsg(''), 5000)
+            }} />
+          </div>
         </div>
 
         {shown.length === 0 ? (

@@ -561,3 +561,24 @@ table.grid tbody tr.clickable:hover { background: var(--surface-2); }
 .status-select.pill-paused { background-color: var(--surface-2); color: var(--ink-3); }
 .status-select:focus { outline: none; border-color: currentColor; }
 .status-select option { color: var(--ink); background: var(--surface); }
+
+/* ---------- v11：上傳 Excel 建立專案 ---------- */
+.imp-card { max-width: 820px; }
+.imp-all { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; margin-bottom: 8px; cursor: pointer; }
+.imp-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.imp-row > input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.imp-row.off { opacity: .55; }
+.imp-main { flex: 1; min-width: 0; }
+.imp-main .pill { margin-left: 8px; }
+.imp-name { font-weight: 700; font-size: 14px; }
+.imp-edit { display: flex; align-items: center; gap: 8px; }
+.imp-edit .select { width: 140px; }
+.imp-edit label { display: flex; align-items: center; gap: 5px; font-size: 13px; }
+.imp-edit .input { width: 82px; }
+.imp-foot { position: sticky; bottom: -24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0 4px; background: var(--surface); }
+@media (max-width: 640px) {
+  .imp-foot { bottom: 0; }
+  .imp-row { flex-wrap: wrap; }
+  .imp-edit { width: 100%; padding-left: 30px; }
+  .imp-edit .select { flex: 1; width: auto; }
+}
