@@ -124,7 +124,7 @@ begin
   end if;
 
   -- 列入提醒、在職、今天（工作＋請假）未滿 8 小時的人
-  select string_agg(x.name || '（' || trim_scale(x.h)::text || 'h）', '、' order by x.username nulls last, x.name)
+  select string_agg('・' || x.name || '：已填 ' || trim_scale(x.h)::text || 'h，還差 ' || trim_scale(8 - x.h)::text || 'h', chr(10) order by x.username nulls last, x.name)
     into v_names
   from (
     select p.name, p.username, coalesce(sum(w.hours), 0) as h
@@ -188,7 +188,15 @@ returns jsonb language sql stable security definer set search_path = public as $
   );
 $$;
 
--- 週五寄送：本月（統計到今天）；每月第一個週五（1～7 號）再附上個月完整版
+-- 某一天所在的那一週，哪天該寄週報：週一～五之中最後一個上班日（整週放假回傳 null）
+create or replace function public.weekly_report_day(p_day date)
+returns date language sql stable security definer set search_path = public as $$
+  select max(g::date)
+  from generate_series(date_trunc('week', p_day), date_trunc('week', p_day) + interval '4 days', interval '1 day') g
+  where not exists (select 1 from public.holidays h where h.day = g::date);
+$$;
+
+-- 每週寄送：本月（統計到今天）；每個月第一次寄出時，再附上個月完整版
 create or replace function public.send_weekly_report(p_test boolean default false)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -205,6 +213,10 @@ begin
   if not p_test and not coalesce(s.report_enabled, false) then
     return jsonb_build_object('sent', false, 'reason', 'Email 週報沒有啟用');
   end if;
+  -- 排程週一～五都會來問，只有「本週最後一個上班日」才寄
+  if not p_test and d is distinct from public.weekly_report_day(d) then
+    return jsonb_build_object('sent', false, 'reason', '今天不是本週最後一個上班日');
+  end if;
   if coalesce(btrim(s.report_function_url), '') = '' then
     return jsonb_build_object('sent', false, 'reason', '還沒設定 Edge Function 網址（系統設定分頁）');
   end if;
@@ -219,7 +231,11 @@ begin
   end if;
 
   v_reports := jsonb_build_array(public.build_report_payload(d, d));
-  if extract(day from d) <= 7 then
+  -- 這個月在今天之前還沒有寄過週報 → 附上個月完整版
+  if not exists (
+    select 1 from generate_series(date_trunc('month', d), d - interval '1 day', interval '1 day') g
+    where public.weekly_report_day(g::date) = g::date
+  ) then
     v_reports := jsonb_build_array(public.build_report_payload((d - interval '1 month')::date, null)) || v_reports;
   end if;
 
@@ -243,6 +259,7 @@ revoke all on function public.http_request_result(bigint) from public, anon;
 revoke all on function public.send_daily_reminder(boolean) from public, anon;
 revoke all on function public.build_report_payload(date, date) from public, anon, authenticated;
 revoke all on function public.send_weekly_report(boolean) from public, anon;
+revoke all on function public.weekly_report_day(date) from public, anon, authenticated;
 grant execute on function public._automation_guard() to authenticated;
 grant execute on function public.set_line_token(text) to authenticated;
 grant execute on function public.automation_status() to authenticated;
@@ -253,12 +270,12 @@ grant execute on function public.send_weekly_report(boolean) to authenticated;
 -- ------------------------------------------------------------
 -- 排程（時間是 UTC：台灣時間 − 8 小時）
 --   每日提醒：週一～五 17:50 → UTC 09:50
---   週報：    週五 17:50     → UTC 09:50
+--   週報：    週一～五 17:50 檢查，只有本週最後一個上班日才寄 → UTC 09:50
 -- 想改時間：改下面的 cron 字串後重跑這一段即可。
 -- ------------------------------------------------------------
 select cron.unschedule(jobid) from cron.job where jobname in ('worklog-daily-reminder', 'worklog-weekly-report');
 select cron.schedule('worklog-daily-reminder', '50 9 * * 1-5',  'select public.send_daily_reminder();');
-select cron.schedule('worklog-weekly-report',  '50 9 * * 5',    'select public.send_weekly_report();');
+select cron.schedule('worklog-weekly-report',  '50 9 * * 1-5',  'select public.send_weekly_report();');
 
 -- 最後顯示週報密鑰：等一下建立 Edge Function 時，要貼到它的 REPORT_SECRET
 select decrypted_secret as "REPORT_SECRET（複製這串）" from vault.decrypted_secrets where name = 'report_secret';

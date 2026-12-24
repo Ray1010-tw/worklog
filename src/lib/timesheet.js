@@ -84,13 +84,38 @@ function sheetName(name, used) {
   return n
 }
 
+/**
+ * 國定假日自動補成每人一筆 8 小時（項目名稱＝假日名稱）。
+ * 只補平日的假日；當月報表補到統計日那一週的週日為止，
+ * 所以週五放假、週四提早寄出時，週五的假日也會列進去，但不會提前算到之後幾週的假日。
+ */
+export function withHolidays(report) {
+  if (report.holidays_added) return report
+  let until = null
+  if (report.as_of) {
+    const t = new Date(`${report.as_of.slice(0, 10)}T00:00:00Z`)
+    t.setUTCDate(t.getUTCDate() + ((7 - t.getUTCDay()) % 7))
+    until = t.toISOString().slice(0, 10)
+  }
+  const days = monthDays(report.month, report.holidays || []).filter((d) => d.holiday && !d.weekend && (!until || d.iso <= until))
+  const extra = (report.people || []).flatMap((p) => days.map((d) => ({
+    user_id: p.id, work_date: d.iso, hours: DAILY_MIN_HOURS, entry_type: 'holiday', leave_type: d.holiday, project_id: null, content: ''
+  })))
+  return { ...report, logs: [...(report.logs || []), ...extra], holidays_added: true }
+}
+
 /** 把一個人一個月的紀錄整理成表格的「工作事項」列 */
 function buildItems(logs) {
   const work = new Map()
   const leave = new Map()
+  const holiday = new Map()
   for (const l of logs) {
     const day = String(l.work_date).slice(0, 10)
-    if (l.entry_type === 'leave') {
+    if (l.entry_type === 'holiday') {
+      const k = l.leave_type
+      if (!holiday.has(k)) holiday.set(k, { desc: k, code: '', type: LEAVE_WORK_TYPE, days: {}, first: day })
+      holiday.get(k).days[day] = num(l.hours)
+    } else if (l.entry_type === 'leave') {
       const k = l.leave_type || '請假'
       if (!leave.has(k)) leave.set(k, { desc: k, code: '', type: LEAVE_WORK_TYPE, days: {}, first: day })
       const it = leave.get(k)
@@ -108,7 +133,7 @@ function buildItems(logs) {
     const ia = LEAVE_TYPES.indexOf(a.desc), ib = LEAVE_TYPES.indexOf(b.desc)
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
   }
-  return [...[...work.values()].sort(byFirst), ...[...leave.values()].sort(leaveOrder)]
+  return [...[...work.values()].sort(byFirst), ...[...leave.values()].sort(leaveOrder), ...[...holiday.values()].sort(byFirst)]
 }
 
 /** 平日（非假日）總時數未滿 8 小時的日子，只算到 asOf 為止 */
@@ -269,15 +294,15 @@ function addSummarySheet(wb, report, peopleLogs, days, used) {
     views: [{ state: 'frozen', ySplit: 3 }],
     pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
   })
-  const widths = [14, 12, 10, 10, 12, 10, 10, 30]
+  const widths = [14, 12, 10, 10, 12, 10, 10, 10, 30]
   widths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
 
   const t = ws.getCell('A1')
   t.value = `${y} 年 ${m} 月份 部門工時總表` + (report.as_of ? `（統計至 ${Number(report.as_of.slice(5, 7))}/${Number(report.as_of.slice(8, 10))}）` : '')
   t.font = { ...FONT, size: 14, bold: true }
-  ws.mergeCells('A1:H1')
+  ws.mergeCells('A1:I1')
 
-  const heads = ['姓名', '部門', '有效工時', '無效工時', '無效中有效', '合計', '其中請假', '平日未滿 8 小時的日期']
+  const heads = ['姓名', '部門', '有效工時', '無效工時', '無效中有效', '合計', '其中請假', '其中國定假日', '平日未滿 8 小時的日期']
   heads.forEach((v, i) => {
     const c = ws.getCell(3, i + 1); c.value = v
     style(c, { align: { horizontal: 'center', wrapText: true }, fill: HEAD_FILL, font: { ...FONT, bold: true } })
@@ -285,15 +310,16 @@ function addSummarySheet(wb, report, peopleLogs, days, used) {
 
   let r = 4
   for (const { person, logs } of peopleLogs) {
-    const by = (type) => sumBy(logs.filter((l) => (l.entry_type === 'leave' ? LEAVE_WORK_TYPE : (l.work_type || '有效')) === type), (l) => l.hours)
+    const by = (type) => sumBy(logs.filter((l) => (l.entry_type !== 'work' ? LEAVE_WORK_TYPE : (l.work_type || '有效')) === type), (l) => l.hours)
     const leaveH = sumBy(logs.filter((l) => l.entry_type === 'leave'), (l) => l.hours)
+    const holH = sumBy(logs.filter((l) => l.entry_type === 'holiday'), (l) => l.hours)
     const short = shortDays(days, logs, shortLimit(report)).map((d) => `${d.m}/${d.d}`)
-    const vals = [person.name, person.department || '', by('有效'), by('無效'), by('無效中有效'), sumBy(logs, (l) => l.hours), leaveH, short.join('、') || '—']
+    const vals = [person.name, person.department || '', by('有效'), by('無效'), by('無效中有效'), sumBy(logs, (l) => l.hours), leaveH, holH, short.join('、') || '—']
     vals.forEach((v, i) => {
       const c = ws.getCell(r, i + 1); c.value = v
       style(c, {
-        align: { horizontal: i >= 2 && i <= 6 ? 'center' : 'left', wrapText: i === 7 },
-        font: i === 7 && short.length ? { ...FONT, color: { argb: 'FFC00000' } } : FONT
+        align: { horizontal: i >= 2 && i <= 7 ? 'center' : 'left', wrapText: i === 8 },
+        font: i === 8 && short.length ? { ...FONT, color: { argb: 'FFC00000' } } : FONT
       })
     })
     r++
@@ -308,7 +334,7 @@ function addDetailSheet(wb, report, peopleLogs, used) {
     views: [{ state: 'frozen', ySplit: 1 }],
     pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
   })
-  const cols = [['日期', 12], ['星期', 6], ['姓名', 10], ['類別', 7], ['工程案號', 14], ['工作事項', 30], ['工時性質', 11], ['時數', 7], ['工作內容', 60]]
+  const cols = [['日期', 12], ['星期', 6], ['姓名', 10], ['類別', 10], ['工程案號', 14], ['工作事項', 30], ['工時性質', 11], ['時數', 7], ['工作內容', 60]]
   cols.forEach(([v, w], i) => {
     ws.getColumn(i + 1).width = w
     const c = ws.getCell(1, i + 1); c.value = v
@@ -323,8 +349,8 @@ function addDetailSheet(wb, report, peopleLogs, used) {
   for (const { person, l } of rows) {
     const d = String(l.work_date).slice(0, 10)
     const wd = new Date(`${d}T00:00:00Z`).getUTCDay()
-    const leave = l.entry_type === 'leave'
-    const vals = [d, WEEKDAYS[wd], person.name, leave ? '請假' : '工作', leave ? '' : (l.code || ''),
+    const leave = l.entry_type !== 'work'
+    const vals = [d, WEEKDAYS[wd], person.name, l.entry_type === 'holiday' ? '國定假日' : leave ? '請假' : '工作', leave ? '' : (l.code || ''),
       leave ? l.leave_type : (l.name || l.task_text || ''), leave ? LEAVE_WORK_TYPE : (l.work_type || '有效'), num(l.hours), l.content || '']
     vals.forEach((v, i) => {
       const c = ws.getCell(r, i + 1); c.value = v
@@ -344,7 +370,8 @@ function addDetailSheet(wb, report, peopleLogs, used) {
  * @param report   見檔案開頭說明
  * @param options  { userId: 只產生某一人（個人下載用）, summary: 是否加總表, persons: 是否加每人工時表, detail: 是否加明細 }
  */
-export function buildTimesheetWorkbook(ExcelJS, report, { userId = null, summary = true, persons = true, detail = true } = {}) {
+export function buildTimesheetWorkbook(ExcelJS, rawReport, { userId = null, summary = true, persons = true, detail = true } = {}) {
+  const report = withHolidays(rawReport)
   const wb = new ExcelJS.Workbook()
   wb.creator = '部門工作回報系統'
   wb.created = new Date()
@@ -379,7 +406,8 @@ export function summaryFilename(report) {
 }
 
 /** 一個月的總覽數字（給 Email 內文與後台預覽） */
-export function monthSummary(report) {
+export function monthSummary(rawReport) {
+  const report = withHolidays(rawReport)
   const days = monthDays(report.month, report.holidays || [])
   return (report.people || []).map((person) => {
     const logs = (report.logs || []).filter((l) => l.user_id === person.id)
@@ -388,6 +416,7 @@ export function monthSummary(report) {
       name: person.name,
       total: sumBy(logs, (l) => l.hours),
       leave: sumBy(logs.filter((l) => l.entry_type === 'leave'), (l) => l.hours),
+      holiday: sumBy(logs.filter((l) => l.entry_type === 'holiday'), (l) => l.hours),
       short: shortDays(days, logs, shortLimit(report)).map((d) => `${d.m}/${d.d}`)
     }
   })

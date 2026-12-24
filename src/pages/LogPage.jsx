@@ -109,17 +109,6 @@ export default function LogPage({ profile }) {
     const bad = used.map((r, i) => ({ i, m: missing(r) })).find((x) => x.m.length)
     if (bad) { setErr(`第 ${rows.indexOf(used[bad.i]) + 1} 筆還沒填完：缺${bad.m.join('、')}`); return }
 
-    // 防呆：平日當天合計要滿 8 小時（週末、假日不限）
-    if (!offDay && dayTotal < DAILY_MIN_HOURS) {
-      const lack = DAILY_MIN_HOURS - dayTotal
-      setErr(
-        `${prettyDate(date)} 合計 ${hrs(dayTotal)} 小時` +
-        (dayExisting ? `（之前已填 ${hrs(dayExisting)}，這次 ${hrs(adding)}）` : '') +
-        `，平日要填滿 ${DAILY_MIN_HOURS} 小時，還差 ${hrs(lack)} 小時。沒上班的時數請加一筆「請假」補足。`
-      )
-      return
-    }
-
     setSaving(true)
     try {
       const payload = used.map((r) => (r.kind === 'leave'
@@ -128,7 +117,8 @@ export default function LogPage({ profile }) {
       const { error } = await supabase.from('work_logs').insert(payload)
       if (error) throw error
       setRows([blank()])
-      setMsg(`已回報 ${payload.length} 筆，${prettyDate(date)} 合計 ${hrs(dayTotal)} 小時 ✓`)
+      const lack = !offDay && dayTotal < DAILY_MIN_HOURS ? `（還差 ${hrs(DAILY_MIN_HOURS - dayTotal)} 小時，可以晚點再補）` : ''
+      setMsg(`已回報 ${payload.length} 筆，${prettyDate(date)} 合計 ${hrs(dayTotal)} 小時 ✓${lack}`)
       loadMine(); loadDayTotal()
       setTimeout(() => setMsg(''), 5000)
     } catch (e2) {
@@ -144,17 +134,6 @@ export default function LogPage({ profile }) {
     if (e.kind === 'work' && ((!e.project_id && !e.task_text.trim()) || !e.content.trim())) { setEditErr('工作紀錄要有工作事項和工作內容'); return }
     if (e.kind === 'leave' && !e.leave_type) { setEditErr('請選假別'); return }
     if (!(Number(e.hours) > 0)) { setEditErr('時數要大於 0'); return }
-
-    // 防呆：改完之後那一天的合計
-    if (!isOffDay(e.work_date, holidays)) {
-      const { data } = await supabase.from('work_logs').select('id, hours').eq('user_id', profile.id).eq('work_date', e.work_date)
-      const others = (data || []).filter((x) => x.id !== e.id).reduce((s, x) => s + Number(x.hours), 0)
-      const after = others + Number(e.hours)
-      if (after < DAILY_MIN_HOURS) {
-        setEditErr(`改完後 ${prettyDate(e.work_date)} 只剩 ${hrs(after)} 小時，平日要滿 ${DAILY_MIN_HOURS} 小時。請先補一筆請假或其他工作再改。`)
-        return
-      }
-    }
 
     const { error } = await supabase.from('work_logs').update(e.kind === 'leave'
       ? { entry_type: 'leave', leave_type: e.leave_type, project_id: null, task_text: null, work_date: e.work_date, hours: Number(e.hours), content: e.content.trim() }

@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase.js'
 import { hrs, todayStr, prettyDate, isOffDay, shortUntil } from '../lib/utils.js'
 import { WORK_TYPES, DAILY_MIN_HOURS, PROJECT_KINDS, DAILY_CUTOFF } from '../lib/constants.js'
 import { fetchAll, fetchReport, downloadTimesheet, recentMonths, monthBounds } from '../lib/reportData.js'
-import { monthSummary } from '../lib/timesheet.js'
+import { monthSummary, withHolidays } from '../lib/timesheet.js'
 import WeeklyReport from './WeeklyReport.jsx'
 
 const TABS = [['projects', '專案管理'], ['people', '人員管理'], ['weekly', '管理週報'], ['reports', '工時報表'], ['settings', '系統設定']]
@@ -379,7 +379,7 @@ function PeopleTab({ profile }) {
       <p className="muted" style={{ marginTop: -6 }}>
         勾選「下班提醒」的人，平日 17:50 若當天還沒填滿 {DAILY_MIN_HOURS} 小時，名字會出現在 LINE 群組的提醒訊息裡。
         不需要提醒的人（例如外勤、主管）取消勾選即可。
-        「週報附件」有勾的人，週五寄信時才會附上他的個人工時表（總表仍列全部人）。
+        「週報附件」有勾的人，寄週報時才會附上他的個人工時表（總表仍列全部人）。
         「改專案狀態」有勾的人，可以在專案列表把專案改成在線／暫停／結案，其他專案資料仍只有管理員能改。
       </p>
 
@@ -580,7 +580,7 @@ function ReportsTab() {
                   <span className="mono" style={{ fontWeight: 600 }}>{hrs(s.total)} h</span>
                 </div>
                 <div className="card-foot">
-                  <span className="muted">請假 {hrs(s.leave)} h</span>
+                  <span className="muted">請假 {hrs(s.leave)} h{s.holiday ? `・國定假日 ${hrs(s.holiday)} h` : ''}</span>
                   <span className={s.short.length ? 'pct over' : 'muted'}>{s.short.length ? `未滿 ${DAILY_MIN_HOURS}h：${s.short.join('、')}` : '平日都有填滿'}</span>
                 </div>
               </article>
@@ -588,13 +588,14 @@ function ReportsTab() {
           </div>
           <div className="table-scroll hide-sm">
             <table className="grid">
-              <thead><tr><th>姓名</th><th className="num">合計</th><th className="num">其中請假</th><th>平日未滿 {DAILY_MIN_HOURS} 小時的日期</th></tr></thead>
+              <thead><tr><th>姓名</th><th className="num">合計</th><th className="num">其中請假</th><th className="num">其中國定假日</th><th>平日未滿 {DAILY_MIN_HOURS} 小時的日期</th></tr></thead>
               <tbody>
                 {summary.map((s) => (
                   <tr key={s.id} className="clickable" onClick={() => setWho(s.id)} title="點一下看工作紀錄">
                     <td style={{ fontWeight: 700 }}>{s.name}</td>
                     <td className="num"><strong>{hrs(s.total)}</strong></td>
                     <td className="num">{s.leave ? hrs(s.leave) : <span className="muted">—</span>}</td>
+                    <td className="num">{s.holiday ? hrs(s.holiday) : <span className="muted">—</span>}</td>
                     <td className={s.short.length ? 'pct over' : 'muted'} style={{ fontFamily: 'inherit' }}>
                       {s.short.length ? s.short.join('、') : '都有填滿'}
                     </td>
@@ -610,7 +611,7 @@ function ReportsTab() {
       {who && report && <PersonLogs report={report} personId={who} onClose={() => setWho(null)} />}
 
       <div className="dl-row">
-        <span className="muted">每週五 17:50 自動寄出：總表一個檔、每人各一個檔（本月累計至當天）；每月第一個週五會再附上個月的完整版。</span>
+        <span className="muted">每週五 17:50 自動寄出（週五放假就提早到前一個工作天）：總表一個檔、每人各一個檔（本月累計至當天）；每月第一次寄出時會再附上個月的完整版。</span>
         <button className="btn btn-quiet btn-sm" onClick={sendNow} disabled={!!busy}>
           {busy === 'mail' ? '寄送中…' : '立即寄一份測試'}
         </button>
@@ -625,7 +626,7 @@ function PersonLogs({ report, personId, onClose }) {
   const today = todayStr()
   const lim = report.short_until !== undefined ? report.short_until : report.as_of
   const hol = useMemo(() => new Map((report.holidays || []).map((h) => [String(h.day).slice(0, 10), h.name])), [report])
-  const logs = useMemo(() => report.logs.filter((l) => l.user_id === personId), [report, personId])
+  const logs = useMemo(() => withHolidays(report).logs.filter((l) => l.user_id === personId), [report, personId])
   const byDay = useMemo(() => {
     const m = new Map()
     for (const l of logs) {
@@ -650,12 +651,12 @@ function PersonLogs({ report, personId, onClose }) {
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div className="eyebrow">{y} 年 {mo} 月・{logs.length} 筆紀錄</div>
+            <div className="eyebrow">{y} 年 {mo} 月・{logs.filter((l) => l.entry_type !== 'holiday').length} 筆紀錄</div>
             <h3 className="h-sec" style={{ marginBottom: 0 }}>
               {person?.name}
               <span className="muted" style={{ fontWeight: 400, marginLeft: 8 }}>
                 合計 <strong className="mono" style={{ color: 'var(--accent)' }}>{hrs(s.total)}</strong> h
-                {s.leave ? `・請假 ${hrs(s.leave)} h` : ''}
+                {s.leave ? `・請假 ${hrs(s.leave)} h` : ''}{s.holiday ? `・國定假日 ${hrs(s.holiday)} h` : ''}
               </span>
             </h3>
           </div>
@@ -684,7 +685,9 @@ function PersonLogs({ report, personId, onClose }) {
                     <div className="mine-item" key={i}>
                       <div className="g">
                         <div className="t">
-                          {l.entry_type === 'leave'
+                          {l.entry_type === 'holiday'
+                            ? <><span className="pill pill-free">國定假日</span>　{l.leave_type}</>
+                            : l.entry_type === 'leave'
                             ? <><span className="pill pill-leave">請假</span>　{l.leave_type}</>
                             : l.project_id
                               ? <>{l.code && <span className="code-cell">{l.code}</span>}{l.code ? '　' : ''}{l.name}</>
@@ -746,7 +749,7 @@ function SettingsTab() {
     ])
     const sum = {}
     for (const l of logs || []) sum[l.user_id] = (sum[l.user_id] || 0) + Number(l.hours)
-    setMissingToday((ppl || []).filter((p) => p.is_active && p.remind && (sum[p.id] || 0) < DAILY_MIN_HOURS).map((p) => `${p.name}（${hrs(sum[p.id] || 0)}h）`))
+    setMissingToday((ppl || []).filter((p) => p.is_active && p.remind && (sum[p.id] || 0) < DAILY_MIN_HOURS).map((p) => `${p.name}（已填 ${hrs(sum[p.id] || 0)}h，還差 ${hrs(DAILY_MIN_HOURS - (sum[p.id] || 0))}h）`))
   }
   useEffect(() => { load() }, []) // eslint-disable-line
 
@@ -838,7 +841,7 @@ function SettingsTab() {
             <Check ok={status.line_token}>LINE Channel access token 已存入 Vault</Check>
             <Check ok={status.report_secret}>週報密鑰已建立（Edge Function 的 REPORT_SECRET 要填同一串）</Check>
             <Check ok={!!job('worklog-daily-reminder')}>每日提醒排程：平日 17:50 {job('worklog-daily-reminder') && <span className="muted">（{job('worklog-daily-reminder').schedule} UTC）</span>}</Check>
-            <Check ok={!!job('worklog-weekly-report')}>週報排程：週五 17:50 {job('worklog-weekly-report') && <span className="muted">（{job('worklog-weekly-report').schedule} UTC）</span>}</Check>
+            <Check ok={!!job('worklog-weekly-report')}>週報排程：每週最後一個工作天 17:50 {job('worklog-weekly-report') && <span className="muted">（{job('worklog-weekly-report').schedule} UTC）</span>}</Check>
           </ul>
         )}
       </div>
@@ -891,11 +894,11 @@ function SettingsTab() {
 
       {/* Email 週報 */}
       <div className="panel pad">
-        <div className="eyebrow">每週五 17:50</div>
+        <div className="eyebrow">每週最後一個工作天 17:50</div>
         <h3 className="h-sec">Email 週報</h3>
         <label className="switch-row">
           <input type="checkbox" checked={!!s.report_enabled} onChange={set('report_enabled')} />
-          <span>啟用週五自動寄送</span>
+          <span>啟用每週自動寄送</span>
         </label>
         <label className="field">
           <span>收件信箱（多個用逗號分隔）</span>
@@ -919,7 +922,7 @@ function SettingsTab() {
         <div className="eyebrow">國定假日、公司休假</div>
         <h3 className="h-sec">假日清單</h3>
         <p className="muted" style={{ marginTop: -6 }}>
-          列在這裡的日子：不用填滿 {DAILY_MIN_HOURS} 小時、17:50 不發提醒、工時表上灰底。週六日本來就自動排除，不用加。
+          列在這裡的日子：不用填滿 {DAILY_MIN_HOURS} 小時、17:50 不發提醒、工時表上灰底。週報會自動列出假日名稱和 8 小時。週六日本來就自動排除，不用加。
         </p>
         <form className="row" onSubmit={addHoliday} style={{ marginBottom: 12 }}>
           <label className="field" style={{ marginBottom: 0, flex: 1, minWidth: 150 }}>
